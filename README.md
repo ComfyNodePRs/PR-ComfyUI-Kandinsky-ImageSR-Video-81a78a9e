@@ -11,8 +11,8 @@ Initial public beta. Accelerated 1x detailing uses internal 2x processing and ar
 | Conversion (RTX 5080, warm renderer) | Balanced | Maximum quality |
 |---|---:|---:|
 | 720p → 1200p | 1.550 FPS (6 tiles) | Not measured |
-| 720p → 4K | 0.768 FPS (12 tiles) | 0.395 FPS (24 tiles) |
-| 1080p → 4K | Same exact-scale route | 0.769 FPS (12 tiles) |
+| 720p → 4K | 0.82 FPS (12 tiles) | 0.395 FPS (24 tiles) |
+| 1080p → 4K | Same exact-scale route | 0.82 FPS (12 tiles) |
 
 32-frame tests, creativity 4, balanced overlap; renderer-only rates, excluding worker startup and downstream encoding. Maximum quality produced subtly more consistent, less oversharpened results in the tested footage, at a cost when extra tiles are required.
 
