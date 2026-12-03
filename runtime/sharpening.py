@@ -37,24 +37,31 @@ def match_detail(out,base,targets,confidence):
     # Erode support by the radius of the largest filters to avoid occlusion halos.
     safe=cv2.erode((conf>=.85).astype(np.uint8),np.ones((19,19),np.uint8)).astype(np.float32)
     safe*=np.clip((conf-.85)/.15,0,1)
-    y=_luma(out); src=_luma(base)
-    bands=_bands(y); src_bands=_bands(src)
-    correction=np.zeros_like(y); stats=[]; eligible=[]
+    y=_luma(out)
+    src=_luma(base)
+    bands=_bands(y)
+    src_bands=_bands(src)
+    correction=np.zeros_like(y)
+    stats=[]
+    eligible=[]
     for band,sband,target,cap in zip(bands,src_bands,targets,(.65,.40)):
-        actual=_energy(band); source_energy=_energy(sband)
+        actual=_energy(band)
+        source_energy=_energy(sband)
         # Skip nearly flat regions, including weak noisy detail, and never sharpen
         # already sufficiently sharp areas. Smooth gain spatially, then re-mask.
         texture=np.clip((source_energy-.002)/.006,0,1)*np.clip((actual-.002)/.004,0,1)
         deficit=np.clip((target*.95-actual)/np.maximum(actual,.004),0,cap)
         gain=cv2.GaussianBlur(deficit*texture*safe,(9,9),2)*safe
-        correction+=gain*band; eligible.append((texture>.5)&(safe>.5))
+        correction+=gain*band
+        eligible.append((texture>.5)&(safe>.5))
         stats.append({'mean_target_energy':float(target.mean()),'mean_input_energy':float(actual.mean()),'mean_gain':float(gain.mean())})
     correction=np.clip(correction,-4/255,4/255)
     # Bound overshoot relative to existing local extrema; permit <=1/255 extension.
     kernel=np.ones((3,3),np.uint8)
     correction=np.clip(correction,cv2.erode(y,kernel)-y-1/255,cv2.dilate(y,kernel)-y+1/255)
     result=np.clip(out+correction[...,None],0,1).astype(np.float32,copy=False)
-    unresolved=np.zeros_like(y,dtype=bool); eligible_any=np.zeros_like(y,dtype=bool)
+    unresolved=np.zeros_like(y,dtype=bool)
+    eligible_any=np.zeros_like(y,dtype=bool)
     for row,band,target,valid in zip(stats,_bands(_luma(result)),targets,eligible):
         energy=_energy(band)
         row['mean_output_energy']=float(energy.mean())

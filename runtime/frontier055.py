@@ -21,13 +21,17 @@ def grid(tile,counts,canvas=(2160,3840)):
         p=[round(i*span/(n-1)/8)*8 for i in range(n)]
         if p[0]!=0 or p[-1]!=span or any(b<=a or b-a>=side for a,b in zip(p,p[1:])):raise ValueError('Tile grid requires positive overlap and complete coverage')
         return p
-    h,w=tile;ys,xs=axis(canvas[0],h,counts[0]),axis(canvas[1],w,counts[1])
+    h,w=tile
+    ys,xs=axis(canvas[0],h,counts[0]),axis(canvas[1],w,counts[1])
     if ((h//16)*(w//16))%16:raise ValueError('Native FP4 token alignment')
     return [(r,c,y,x) for r,y in enumerate(ys) for c,x in enumerate(xs)],ys,xs
 
 
 def geometry_record(name):
-    tile,counts=GEOMETRIES[name];ts,ys,xs=grid(tile,counts);h,w=tile;n=len(ts)
+    tile,counts=GEOMETRIES[name]
+    ts,ys,xs=grid(tile,counts)
+    h,w=tile
+    n=len(ts)
     return dict(tile=list(tile),grid=list(counts),tiles=n,origins=[ys,xs],pixels=n*h*w,tokens_per_tile=(h//16)*(w//16),minimum_overlap=[min(h-(b-a) for a,b in zip(ys,ys[1:])),min(w-(b-a) for a,b in zip(xs,xs[1:]))])
 
 
@@ -38,7 +42,8 @@ def choose_rank_rows(frozen,cal,phase,strength):
     Use actual calibration, no hard perceptual cutoff.
     """
     if phase not in ('encode','decode') or strength not in ('mild','strong'):raise ValueError('Invalid compression policy')
-    old={r['name']:r for r in frozen};table={}
+    old={r['name']:r for r in frozen}
+    table={}
     for r in cal['rows']:
         if r.get('family')!='pca' or r.get('error') or len(r.get('samples',[]))!=2:continue
         errors=[s.get('relative_rmse',float('inf')) for s in r['samples']]
@@ -53,7 +58,8 @@ def choose_rank_rows(frozen,cal,phase,strength):
     else:
         for name,prev in old.items():
             if prev['keep']!=.5 or '.upsample.' in name:continue
-            r=table.get((name,.25));base=table.get((name,.5))
+            r=table.get((name,.25))
+            base=table.get((name,.5))
             if not r or not base:continue
             if r['rank']>=base['rank']:continue
             # Incremental error per removed dense-equivalent MAC; favor the expensive
@@ -102,7 +108,8 @@ def rewrite_pointwise(wrapper,phase,layout):
     targets=pointwise_targets(wrapper,phase)
     if not targets:raise ValueError('No PCA pointwise projections to rewrite')
     for name,m in targets:
-        parent,attr=name.rsplit('.',1);setattr(wrapper.get_submodule(parent),attr,PointwiseLinear(m,layout))
+        parent,attr=name.rsplit('.',1)
+        setattr(wrapper.get_submodule(parent),attr,PointwiseLinear(m,layout))
     return [n for n,_ in targets]
 
 
@@ -115,10 +122,12 @@ def pointwise_probe(wrapper,phase,sample,device):
     if not targets:return {'status':'unavailable','reason':'No eligible projections'}
     # Prefer full-size output projection; names are private VAE module paths.
     preferred='up.0.block.0.conv1.b' if phase=='decode' else 'down.1.block.0.conv2.b'
-    name,m=next(((n,m) for n,m in targets if n.endswith(preferred)),targets[0]);row={}
+    name,m=next(((n,m) for n,m in targets if n.endswith(preferred)),targets[0])
+    row={}
     def observe(mod,args):
         if row:return
-        x=args[0].detach();row.update(name=name,shape=list(x.shape),variants={})
+        x=args[0].detach()
+        row.update(name=name,shape=list(x.shape),variants={})
         # Avoid holding multiple high-resolution results at once.
         ref=m._conv_forward(x.contiguous(),m.weight,m.bias)
         for mode in ('conv-nchw','conv-nhwc','matmul-nchw','matmul-nhwc'):
@@ -128,13 +137,24 @@ def pointwise_probe(wrapper,phase,sample,device):
                     w=m.weight.contiguous(memory_format=fmt)
                     fn=lambda:m._conv_forward(x.contiguous(memory_format=fmt),w,m.bias)
                 else:
-                    q=PointwiseLinear(m,mode.split('-')[-1]);fn=lambda:q(x)
-                out=fn();torch.cuda.synchronize(device)
+                    q=PointwiseLinear(m,mode.split('-')[-1])
+                    fn=lambda:q(x)
+                out=fn()
+                torch.cuda.synchronize(device)
                 if out.shape!=ref.shape or not bool(torch.isfinite(out).all()):raise ValueError('Invalid layer output')
-                d=(out.float()-ref.float());rel=float(d.square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8));del d,out
+                d=(out.float()-ref.float())
+                rel=float(d.square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8))
+                del d,out
                 times=[]
                 for _ in range(3):
-                    a=torch.cuda.Event(enable_timing=True);b=torch.cuda.Event(enable_timing=True);a.record();out=fn();b.record();b.synchronize();times.append(a.elapsed_time(b));del out
+                    a=torch.cuda.Event(enable_timing=True)
+                    b=torch.cuda.Event(enable_timing=True)
+                    a.record()
+                    out=fn()
+                    b.record()
+                    b.synchronize()
+                    times.append(a.elapsed_time(b))
+                    del out
                 row['variants'][mode]={'median_gpu_ms':statistics.median(times),'relative_rmse':rel}
             except Exception as e:row['variants'][mode]={'error':f'{type(e).__name__}: {str(e)[:250]}'}
         del ref
@@ -148,11 +168,13 @@ def engine_routes(options,default_tile,available):
     """Validate explicit routes before creating any native contexts.
     No silent substitution of an unrelated engine or different shape.
     """
-    geom=options.get('vae_geometry');routes=dict(options.get('vae_routes',{}))
+    geom=options.get('vae_geometry')
+    routes=dict(options.get('vae_routes',{}))
     if set(routes)-{'encode','decode'}:raise ValueError('Unknown VAE phase route')
     if geom:
         if geom not in GEOMETRIES or set(routes)!={'encode','decode'}:raise ValueError('Geometry requires both matching VAE engines')
-        tile,counts=GEOMETRIES[geom];grid(tile,counts)
+        tile,counts=GEOMETRIES[geom]
+        grid(tile,counts)
     else:tile,counts=tuple(default_tile),None
     if any(key not in available for key in routes.values()):raise ValueError('VAE route engine missing')
     return tuple(tile),counts,routes
@@ -173,9 +195,12 @@ def compress_resampling(wrapper,keep):
         rank=max(16,round(conv.out_channels*keep/16)*16)
         if rank>=conv.out_channels or rank*(9*conv.in_channels+conv.out_channels)>=9*conv.in_channels*conv.out_channels:raise ValueError('Resampling rank does not reduce MACs')
         with torch.no_grad():
-            w=conv.weight.float().flatten(1);_,u=torch.linalg.eigh(w@w.T);u=u[:,-rank:].flip(1).contiguous()
+            w=conv.weight.float().flatten(1)
+            _,u=torch.linalg.eigh(w@w.T)
+            u=u[:,-rank:].flip(1).contiguous()
             replacement=ActivationRank(conv,u)
-        parent,attr=name.rsplit('.',1);setattr(wrapper.get_submodule(parent),attr,replacement)
+        parent,attr=name.rsplit('.',1)
+        setattr(wrapper.get_submodule(parent),attr,replacement)
         result.append(dict(name=name,rank=rank,original_out=conv.out_channels,mac_ratio=rank*(9*conv.in_channels+conv.out_channels)/(9*conv.in_channels*conv.out_channels)))
     return result
 
@@ -191,7 +216,9 @@ def capture_layout_samples(wrapper,phase,sample):
     spatial='core.decoder.up.1.upsample.conv' if phase=='decode' else 'core.encoder.down.0.block.0.conv1'
     m=wrapper.get_submodule(spatial)
     if not isinstance(m,nn.Conv2d) or m.kernel_size!=(3,3):raise ValueError('Unrecognized real spatial convolution')
-    selected.append((spatial,m));rows={};handles=[]
+    selected.append((spatial,m))
+    rows={}
+    handles=[]
     def pre(name):
         def hook(m,args):
             if name in rows:return
@@ -216,25 +243,34 @@ def layout_probe_worker(device,payload):
     from native_probe import timed
     out=[]
     for data in payload:
-        x=data['input'].to(device);w=data['weight'].to(device);b=None if data['bias'] is None else data['bias'].to(device)
+        x=data['input'].to(device)
+        w=data['weight'].to(device)
+        b=None if data['bias'] is None else data['bias'].to(device)
         kw=dict(stride=data['stride'],padding=data['padding'],dilation=data['dilation'],groups=data['groups'])
-        row=dict(name=data['name'],shape=list(x.shape),weight_shape=list(w.shape),variants={});out.append(row)
+        row=dict(name=data['name'],shape=list(x.shape),weight_shape=list(w.shape),variants={})
+        out.append(row)
         ref=F.conv2d(x,w,b,**kw)
-        xl=x.contiguous(memory_format=torch.channels_last);wl=w.contiguous(memory_format=torch.channels_last)
+        xl=x.contiguous(memory_format=torch.channels_last)
+        wl=w.contiguous(memory_format=torch.channels_last)
         functions={'cudnn-nchw':lambda:F.conv2d(x,w,b,**kw),'cudnn-nhwc-resident':lambda:F.conv2d(xl,wl,b,**kw),'cudnn-nhwc-with-reformat':lambda:F.conv2d(x.contiguous(memory_format=torch.channels_last),wl,b,**kw).contiguous()}
         if w.shape[-2:]==(1,1) and kw==dict(stride=(1,1),padding=(0,0),dilation=(1,1),groups=1):
-            conv=nn.Conv2d(w.shape[1],w.shape[0],1,bias=b is not None,device=device,dtype=w.dtype);conv.weight.copy_(w)
+            conv=nn.Conv2d(w.shape[1],w.shape[0],1,bias=b is not None,device=device,dtype=w.dtype)
+            conv.weight.copy_(w)
             if b is not None:conv.bias.copy_(b)
             p0,p1=PointwiseLinear(conv,'nchw'),PointwiseLinear(conv,'nhwc')
             functions.update({'gemm-nchw':lambda:p0(x),'gemm-nhwc':lambda:p1(x)})
         for name,fn in functions.items():
             try:
-                y=fn();torch.cuda.synchronize(device)
+                y=fn()
+                torch.cuda.synchronize(device)
                 if y.shape!=ref.shape or not bool(torch.isfinite(y).all()):raise ValueError('Invalid native convolution')
                 # Accumulate in chunks; avoid full-size FP32 scratch for both outputs.
                 ss=ds=0.
                 for r,a in zip(ref.split(8,1),y.split(8,1)):
-                    r=r.float();a=a.float();ss+=float(r.square().sum());ds+=float((r-a).square().sum())
+                    r=r.float()
+                    a=a.float()
+                    ss+=float(r.square().sum())
+                    ds+=float((r-a).square().sum())
                 del y
                 row['variants'][name]=dict(relative_rmse=math.sqrt(ds/max(ss,1e-12)),**timed(torch,fn,device,n=5))
             except Exception as exc:row['variants'][name]={'error':f'{type(exc).__name__}: {str(exc)[:300]}'}

@@ -10,18 +10,21 @@ LEGACY_DOWNLOAD='Auto (allow private downloads)'
 MODES=(DOWNLOAD,AUTO,STANDARD,LEGACY_DOWNLOAD)
 
 def detect(device):
-    d=torch.device(device);row={'device':str(d),'family':d.type,'native_candidate':False}
+    d=torch.device(device)
+    row={'device':str(d),'family':d.type,'native_candidate':False}
     if d.type!='cuda':return row
     if not torch.cuda.is_available():return dict(row,family='unavailable')
     if getattr(torch.version,'hip',None):
         return dict(row,family='AMD ROCm',name=torch.cuda.get_device_name(d))
     if not getattr(torch.version,'cuda',None):return row
-    cc=tuple(torch.cuda.get_device_capability(d));p=torch.cuda.get_device_properties(d)
+    cc=tuple(torch.cuda.get_device_capability(d))
+    p=torch.cuda.get_device_properties(d)
     return dict(row,family='NVIDIA',name=torch.cuda.get_device_name(d),compute_capability=list(cc),vram_bytes=int(p.total_memory),native_candidate=cc==(12,0) and p.total_memory>=12*1024**3)
 
 def wheel_site(user):
     from .sage_setup import WHEELS
-    sha=WHEELS['sage3'][1];marker=Path(user)/'kandinsky_sage_wheels'/('sage3-'+sha[:16])/'_kandinsky_wheel_sha256.txt'
+    sha=WHEELS['sage3'][1]
+    marker=Path(user)/'kandinsky_sage_wheels'/('sage3-'+sha[:16])/'_kandinsky_wheel_sha256.txt'
     return marker.parent if marker.is_file() and marker.read_text().strip()==sha else None
 
 def wheel_ready(user):

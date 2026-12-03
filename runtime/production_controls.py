@@ -12,7 +12,8 @@ SIZES=('Based on upscale factor','Specified output height')
 LEGACY_SIZES={'Natural upscale resolution':SIZES[0],'Target resolution':SIZES[1]}
 FPS_PRESETS={'10':10.,'15':15.,'16':16.,'23.976':24000/1001,'24':24.,'25':25.,'29.97':30000/1001,'30':30.,'48':48.,'50':50.,'59.94':60000/1001,'60':60.}
 FPS_MODES=('Source',*FPS_PRESETS,'Custom')
-AUTO='Automatic (recommended)';COMPAT='Compatibility mode'
+AUTO='Automatic (recommended)'
+COMPAT='Compatibility mode'
 
 CONTROL_TOOLTIPS={
     'model': 'Connect the Kandinsky ImageSR model from LVNodes. The accelerated backend is qualified for supported model and hardware combinations.',
@@ -69,7 +70,8 @@ def target_conditioning(source_height,target_height):
 
 def checkpoint_from_prompt(prompt,uid):
     try:
-        link=prompt[str(uid)]['inputs']['vae'];loader=prompt[str(link[0])]
+        link=prompt[str(uid)]['inputs']['vae']
+        loader=prompt[str(link[0])]
         if link[1]==0 and loader['class_type']=='VAELoader' and isinstance(loader['inputs']['vae_name'],str):return loader['inputs']['vae_name']
     except (TypeError,KeyError,IndexError):pass
     return None
@@ -77,13 +79,15 @@ def checkpoint_from_prompt(prompt,uid):
 def retime_audio(audio,source_fps,playback_fps):
     # Output rate stays conventional; resample duration to match changed playback speed.
     # Pitch changes intentionally (not frame interpolation or pitch-preserving tempo).
-    wave=audio['waveform'];n=wave.shape[-1]
+    wave=audio['waveform']
+    n=wave.shape[-1]
     if not n:return audio
     size=max(1,round(n*source_fps/playback_fps))
     if size==n:return audio
     # Bound output to a reasonable size; do not silently drop audio on invalid settings.
     if size>audio['sample_rate']*60*60*12:raise ValueError('Custom FPS would produce over 12 hours of audio')
-    flat=wave.reshape(1,-1,n).float();out=F.interpolate(flat,size=size,mode='linear',align_corners=False).reshape(*wave.shape[:-1],size)
+    flat=wave.reshape(1,-1,n).float()
+    out=F.interpolate(flat,size=size,mode='linear',align_corners=False).reshape(*wave.shape[:-1],size)
     return dict(audio,waveform=out)
 
 class KandinskyImageSRUniversal(KandinskyImageSRProduction):

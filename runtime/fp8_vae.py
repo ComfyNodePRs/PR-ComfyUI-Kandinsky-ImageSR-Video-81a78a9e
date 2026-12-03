@@ -36,18 +36,23 @@ def equalization_factors(peaks,weight):
     # Use bounded powers of two to avoid introducing unnecessary rounding.
     p=torch.as_tensor(peaks,dtype=torch.float32,device=weight.device).clamp_min(1e-8)
     w=weight.float().abs().amax((0,2,3)).clamp_min(1e-8)
-    f=(p/w).sqrt();f=f/f.log().mean().exp()
+    f=(p/w).sqrt()
+    f=f/f.log().mean().exp()
     return (2.**f.log2().round()).clamp(.25,4.)
 
 
 def calibration(wrapper,samples,capture=None,*,equalize=False):
-    stats={};channels={};handles=[]
+    stats={}
+    channels={}
+    handles=[]
     def hook(name):
         def pre(m,args):
-            t=args[0].detach();r=t.abs().amax().float()
+            t=args[0].detach()
+            r=t.abs().amax().float()
             stats[name]=torch.maximum(stats[name],r) if name in stats else r
             if equalize and selected(name,m.weight.shape,'spatial-equalized'):
-                p=t.abs().amax((0,2,3)).float();channels[name]=torch.maximum(channels[name],p) if name in channels else p
+                p=t.abs().amax((0,2,3)).float()
+                channels[name]=torch.maximum(channels[name],p) if name in channels else p
             if capture is not None and capture.get('name')==name and 'input' not in capture:
                 # Actual intermediate activations, cropped for the isolated numerical probe.
                 capture.update(input=t[:1,:,:64,:64].contiguous().cpu(),weight=m.weight.detach().cpu().contiguous(),bias=None if m.bias is None else m.bias.detach().cpu().contiguous(),stride=tuple(m.stride),padding=tuple(m.padding),dilation=tuple(m.dilation),groups=m.groups)
@@ -66,29 +71,48 @@ def qdq_convs(path,stats,margin=1.25,policy='all',representation='packed'):
     import onnx,numpy as np
     from onnx import helper,numpy_helper,TensorProto
     if representation not in ('packed','legacy','packed-channel'):raise ValueError(representation)
-    model=onnx.load(str(path));g=model.graph
+    model=onnx.load(str(path))
+    g=model.graph
     if not any(o.domain=='' and o.version>=19 for o in model.opset_import):raise ValueError('FP8 QDQ requires opset >=19')
-    initial={i.name:i for i in g.initializer};nodes=[];covered=[];skipped=[]
+    initial={i.name:i for i in g.initializer}
+    nodes=[]
+    covered=[]
+    skipped=[]
     for i,node in enumerate(g.node):
-        if node.op_type!='Conv' or len(node.input)<2:nodes.append(node);continue
-        name=node.input[1];w=initial.get(name)
+        if node.op_type!='Conv' or len(node.input)<2:
+            nodes.append(node)
+            continue
+        name=node.input[1]
+        w=initial.get(name)
         if w is None or name not in stats or w.data_type!=TensorProto.FLOAT16 or not selected(name,w.dims,policy):
-            skipped.append(name);nodes.append(node);continue
-        a=stats[name];weight=np.array(numpy_helper.to_array(w),copy=True);factor=None
+            skipped.append(name)
+            nodes.append(node)
+            continue
+        a=stats[name]
+        weight=np.array(numpy_helper.to_array(w),copy=True)
+        factor=None
         if policy=='spatial-equalized':
             if not isinstance(a,dict):raise ValueError('Missing channel calibration')
-            f=equalization_factors(a['channels'],torch.from_numpy(weight));factor=f.cpu().numpy()
+            f=equalization_factors(a['channels'],torch.from_numpy(weight))
+            factor=f.cpu().numpy()
             a=float((torch.tensor(a['channels'])/f.cpu()).max())
             weight=(weight.astype(np.float32)*factor[None,:,None,None]).astype(np.float16)
             if not np.isfinite(weight).all():raise ValueError('Equalized weights overflow')
-            inv=f'k52_eq_{i}_inverse';scaled=f'k52_eq_{i}_input'
+            inv=f'k52_eq_{i}_inverse'
+            scaled=f'k52_eq_{i}_input'
             g.initializer.append(numpy_helper.from_array((1./factor).astype(np.float16).reshape(1,-1,1,1),name=inv))
-            nodes.append(helper.make_node('Mul',[node.input[0],inv],[scaled],name=f'k52_eq_{i}'));node.input[0]=scaled
+            nodes.append(helper.make_node('Mul',[node.input[0],inv],[scaled],name=f'k52_eq_{i}'))
+            node.input[0]=scaled
         mx=float(np.abs(weight).max())
         if not np.isfinite(a) or not np.isfinite(mx):raise ValueError('Nonfinite calibration')
         scales=[]
         for j,peak in enumerate((a*margin,mx)):
-            prefix=f'k48_fp8_{i}_{j}';scale=prefix+'_s';zp=prefix+'_z';q=prefix+'_q';dq=prefix+'_dq';inp=node.input[j]
+            prefix=f'k48_fp8_{i}_{j}'
+            scale=prefix+'_s'
+            zp=prefix+'_z'
+            q=prefix+'_q'
+            dq=prefix+'_dq'
+            inp=node.input[j]
             channel=j==1 and representation=='packed-channel'
             if channel:
                 sc=np.asarray([scale_for(v) for v in np.abs(weight).reshape(weight.shape[0],-1).max(1)],dtype=np.float16)
@@ -98,16 +122,21 @@ def qdq_convs(path,stats,margin=1.25,policy='all',representation='packed'):
             attrs={'axis':0} if channel else {}
             if j==1 and representation!='legacy':
                 # Prepack exactly once, using actual rounded scale; no parser-side weight Quantize node.
-                ws=torch.from_numpy(sc.astype(np.float32));ws=ws.reshape(-1,1,1,1) if channel else ws
+                ws=torch.from_numpy(sc.astype(np.float32))
+                ws=ws.reshape(-1,1,1,1) if channel else ws
                 packed,_=fp8_round(torch.from_numpy(weight),ws)
                 g.initializer.append(helper.make_tensor(q,TensorProto.FLOAT8E4M3FN,list(weight.shape),packed.view(torch.uint8).contiguous().numpy().tobytes(),raw=True))
             else:nodes.append(helper.make_node('QuantizeLinear',[inp,scale,zp],[q],name=prefix+'_quant',**attrs))
-            nodes.append(helper.make_node('DequantizeLinear',[q,scale,zp],[dq],name=prefix+'_dequant',**attrs));node.input[j]=dq
+            nodes.append(helper.make_node('DequantizeLinear',[q,scale,zp],[dq],name=prefix+'_dequant',**attrs))
+            node.input[j]=dq
             scales.append([float(sc.min()),float(sc.max())])
         covered.append(dict(weight=name,shape=list(w.dims),activation_peak=a,weight_peak=mx,scale_ranges=scales,equalization_range=[float(factor.min()),float(factor.max())] if factor is not None else None))
         nodes.append(node)
     if not covered:raise RuntimeError('No selected calibrated FP16 Conv weights mapped to ONNX; no FP8 fallback')
-    del g.node[:];g.node.extend(nodes);onnx.checker.check_model(model);onnx.save(model,str(path))
+    del g.node[:]
+    g.node.extend(nodes)
+    onnx.checker.check_model(model)
+    onnx.save(model,str(path))
     return dict(covered=covered,skipped=skipped,margin=margin,policy=policy,representation=representation,format='explicit FP8 E4M3 activation + weight QDQ; native kernel selection not proven')
 
 
@@ -115,25 +144,36 @@ def emulate_phase(wrapper,sample,stats,policy,representation='packed',margin=1.2
     """Independent Torch fake quantization, only one phase sample. Restore every tensor.
     Reports whether the numerical damage exists even without TensorRT lowering.
     """
-    handles=[];saved=[]
+    handles=[]
+    saved=[]
     try:
         with torch.inference_mode():
             ref=wrapper(sample.half()).float()
             for name,m in wrapper.named_modules():
                 key=name+'.weight'
                 if key not in stats or not isinstance(m,torch.nn.Conv2d) or not selected(key,m.weight.shape,policy):continue
-                w=m.weight.detach().clone();saved.append((m,w));peak=stats[key];factor=None
+                w=m.weight.detach().clone()
+                saved.append((m,w))
+                peak=stats[key]
+                factor=None
                 if policy=='spatial-equalized':
-                    f=equalization_factors(peak['channels'],w);peak=float((torch.tensor(peak['channels'],device=w.device)/f).max());factor=f.reshape(1,-1,1,1);w=(w.float()*factor).to(w.dtype)
+                    f=equalization_factors(peak['channels'],w)
+                    peak=float((torch.tensor(peak['channels'],device=w.device)/f).max())
+                    factor=f.reshape(1,-1,1,1)
+                    w=(w.float()*factor).to(w.dtype)
                 if representation=='packed-channel':
-                    peaks=w.float().abs().flatten(1).amax(1).cpu().tolist();s=torch.tensor([scale_for(v) for v in peaks],device=w.device).reshape(-1,1,1,1)
+                    peaks=w.float().abs().flatten(1).amax(1).cpu().tolist()
+                    s=torch.tensor([scale_for(v) for v in peaks],device=w.device).reshape(-1,1,1,1)
                 else:s=scale_for(float(w.float().abs().amax()),power2=representation!='legacy')
-                m.weight.copy_(fp8_round(w,s)[1]);a=scale_for(peak,margin,power2=representation!='legacy')
+                m.weight.copy_(fp8_round(w,s)[1])
+                a=scale_for(peak,margin,power2=representation!='legacy')
                 def hook(mod,args,a=a,factor=factor):
                     x=args[0] if factor is None else (args[0].float()/factor).to(args[0].dtype)
                     return (fp8_round(x,a)[1],*args[1:])
                 handles.append(m.register_forward_pre_hook(hook))
-            out=wrapper(sample.half()).float();finite=bool(torch.isfinite(out).all());rms=float(ref.square().mean().sqrt())
+            out=wrapper(sample.half()).float()
+            finite=bool(torch.isfinite(out).all())
+            rms=float(ref.square().mean().sqrt())
             return dict(finite=finite,layers=len(saved),reference_rms=rms,output_rms=float(out.square().mean().sqrt()) if finite else None,relative_rmse=float((ref-out).square().mean().sqrt()/max(rms,1e-8)) if finite else None)
     finally:
         for h in handles:h.remove()
@@ -176,9 +216,12 @@ def dark_gradient_diagnostics(reference,candidate):
         x=x.detach().cpu().float()[...,:3]
         y=x[...,0]*.2126+x[...,1]*.7152+x[...,2]*.0722
         return F.avg_pool2d(y[:,None],16,16)
-    a,b=luma(reference),luma(candidate);err=b-a;mask=a<.20
+    a,b=luma(reference),luma(candidate)
+    err=b-a
+    mask=a<.20
     def stats(t,m):
-        t=t[m].abs();return dict(count=int(t.numel()),mae=float(t.mean()) if t.numel() else None,p95=float(torch.quantile(t,.95)) if t.numel() else None)
+        t=t[m].abs()
+        return dict(count=int(t.numel()),mae=float(t.mean()) if t.numel() else None,p95=float(torch.quantile(t,.95)) if t.numel() else None)
     return dict(dark_luma=stats(err,mask),horizontal_step=stats(err[:,:,:,1:]-err[:,:,:,:-1],mask[:,:,:,1:]&mask[:,:,:,:-1]),vertical_step=stats(err[:,:,1:,:]-err[:,:,:-1,:],mask[:,:,1:,:]&mask[:,:,:-1,:]),pool_pixels=16,luma_threshold=.20,note='Diagnostic only; not a specific tile boundary detector or quality gate')
 
 # v0.5.0 deliberately narrows live tests; historical policies remain importable.

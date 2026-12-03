@@ -17,7 +17,8 @@ def rel(a,b):
     return float((a.float()-b.float()).square().mean().sqrt()/b.float().square().mean().sqrt().clamp_min(1e-8))
 
 def torch_v2(a,b,bias):
-    qa,sa,ba=a;qb,sb,bb=b
+    qa,sa,ba=a
+    qb,sb,bb=b
     recipe=[F.ScalingType.BlockWise1x16,F.ScalingType.TensorWise]
     swizzle=[F.SwizzleType.SWIZZLE_32_4_4,F.SwizzleType.NO_SWIZZLE]
     return F.scaled_mm(qa.view(torch.float4_e2m1fn_x2),qb.view(torch.float4_e2m1fn_x2).t(),[ba,sa.reshape(1)],recipe,[bb,sb.reshape(1)],recipe,swizzle,swizzle,bias=bias,output_dtype=torch.bfloat16)
@@ -27,7 +28,12 @@ class Routes:
     once per immutable packed buffer; no caching transient activation pointers."""
     def __init__(self,nv,choices):
         if any(v not in MODES for v in choices.values()):raise ValueError('Unknown GEMM route')
-        self.nv=nv;self.choices=dict(choices);self.original=nv.multiply;self.weights={};self.validated={};self.calls={}
+        self.nv=nv
+        self.choices=dict(choices)
+        self.original=nv.multiply
+        self.weights={}
+        self.validated={}
+        self.calls={}
         self.ck_eager=None
         if 'ck-eager' in choices.values():self.ck_eager=nv.ck.registry.get_implementation('scaled_mm_nvfp4',backend='eager')
     def weight(self,b,mode):
@@ -40,7 +46,8 @@ class Routes:
         if mode.startswith('torch-v2'):
             pa=(swap_nibbles(a[0]),a[1],a[2]) if mode in ('torch-v2-low','torch-v2-postbias-low') else a
             if mode=='torch-v2-postbias-low':
-                y=torch_v2(pa,w,None);return y if bias is None else (y.float()+bias.float()).to(torch.bfloat16)
+                y=torch_v2(pa,w,None)
+                return y if bias is None else (y.float()+bias.float()).to(torch.bfloat16)
             return torch_v2(pa,w,bias)
         if mode.startswith('triton-'):
             try:from .native_kernels057 import fp4_mm
@@ -49,25 +56,33 @@ class Routes:
         if mode=='ck-eager':return self.ck_eager(a[0],b[0],a[1],b[1],a[2],b[2],bias=bias,out_dtype=torch.bfloat16)
         raise ValueError('Unknown GEMM mode')
     def multiply(self,a,b,bias):
-        shape=key(a[0],b[0]);mode=self.choices.get(shape)
+        shape=key(a[0],b[0])
+        mode=self.choices.get(shape)
         if not mode:return self.original(a,b,bias)
         y=self.execute(mode,a,b,bias)
         if self.validated.get(shape,0)<2:
             if torch.cuda.is_current_stream_capturing():raise RuntimeError('GEMM route not validated before graph')
-            ref=self.original(a,b,bias);err=rel(y,ref)
+            ref=self.original(a,b,bias)
+            err=rel(y,ref)
             if err>.02:raise RuntimeError(f'Native GEMM parity failure {shape} {mode}: {err:.5f}')
             self.validated[shape]=self.validated.get(shape,0)+1
         self.calls[shape]=self.calls.get(shape,0)+1
         return y
     def attach(self):self.nv.multiply=self.multiply
-    def close(self):self.nv.multiply=self.original;self.weights.clear()
+    def close(self):
+        self.nv.multiply=self.original
+        self.weights.clear()
     def telemetry(self):return dict(choices=self.choices,validated=self.validated,calls=self.calls,converted_weight_count=len(self.weights),converted_weight_bytes=sum(p[1][0].numel() for p in self.weights.values()))
 
 class GemmCollector:
     """Actual BF16 inputs and immutable native packed weights from first two
     distinct calibration tiles. One real projection per unique matrix shape."""
     def __init__(self,replica,path):
-        self.path=Path(path) if path else None;self.rows={};self.handles=[];self.error=None;self.saved=False
+        self.path=Path(path) if path else None
+        self.rows={}
+        self.handles=[]
+        self.error=None
+        self.saved=False
         if self.path is None:return
         try:
             from .packed_replica import PackedLinear
@@ -80,45 +95,68 @@ class GemmCollector:
                 def hook(mod,args,name=name):
                     if self.error or self.saved:return
                     try:
-                        x=args[0].detach().reshape(-1,mod.in_features);k=key(x[:,:x.shape[1]//2],mod.packed_0)
+                        x=args[0].detach().reshape(-1,mod.in_features)
+                        k=key(x[:,:x.shape[1]//2],mod.packed_0)
                         r=self.rows.get(k)
                         if r is None:
-                            r=dict(name=name,inputs=[],packed=[getattr(mod,f'packed_{i}').detach().cpu().contiguous() for i in range(3)],bias=None if mod.bias is None else mod.bias.detach().cpu().contiguous());self.rows[k]=r
+                            r=dict(name=name,inputs=[],packed=[getattr(mod,f'packed_{i}').detach().cpu().contiguous() for i in range(3)],bias=None if mod.bias is None else mod.bias.detach().cpu().contiguous())
+                            self.rows[k]=r
                         if len(r['inputs'])<2:r['inputs'].append(x.to(device='cpu',copy=True).contiguous())
                         if len(self.rows)==len(chosen) and all(len(v['inputs'])==2 for v in self.rows.values()):
-                            tmp=self.path.with_suffix('.tmp');torch.save(self.rows,tmp);tmp.replace(self.path);self.saved=True;self.rows.clear()
-                    except Exception as e:self.error=str(e)[:400];self.rows.clear()
+                            tmp=self.path.with_suffix('.tmp')
+                            torch.save(self.rows,tmp)
+                            tmp.replace(self.path)
+                            self.saved=True
+                            self.rows.clear()
+                    except Exception as e:
+                        self.error=str(e)[:400]
+                        self.rows.clear()
                 self.handles.append(m.register_forward_pre_hook(hook))
             if len(chosen)!=4:raise ValueError(f'Expected four distinct projection shapes, found {len(chosen)}')
-        except Exception as e:self.error=str(e)[:400];self.close()
+        except Exception as e:
+            self.error=str(e)[:400]
+            self.close()
     def close(self):
         for h in self.handles:h.remove()
-        self.handles.clear();self.rows.clear()
+        self.handles.clear()
+        self.rows.clear()
     def telemetry(self):return dict(saved=self.saved,error=self.error)
 
 def prune_24(w):
     if w.ndim!=2 or w.shape[1]%4:raise ValueError('2:4 groups require aligned K')
-    g=w.reshape(w.shape[0],-1,4);idx=g.abs().topk(2,dim=-1).indices
+    g=w.reshape(w.shape[0],-1,4)
+    idx=g.abs().topk(2,dim=-1).indices
     return torch.zeros_like(g).scatter(-1,idx,g.gather(-1,idx)).reshape_as(w).contiguous()
 
 def graph_timing(fn,inputs,device):
     """Capture candidate with changing packed inputs; compare independently to eager."""
     from native_probe import timed
-    static=tuple(t.clone() for t in inputs[0]);stream=torch.cuda.Stream(device=device)
-    stream.wait_stream(torch.cuda.current_stream(device));graph=torch.cuda.CUDAGraph()
-    with torch.cuda.stream(stream):fn(static);fn(static)
-    torch.cuda.current_stream(device).wait_stream(stream);torch.cuda.synchronize(device)
+    static=tuple(t.clone() for t in inputs[0])
+    stream=torch.cuda.Stream(device=device)
+    stream.wait_stream(torch.cuda.current_stream(device))
+    graph=torch.cuda.CUDAGraph()
+    with torch.cuda.stream(stream):
+        fn(static)
+        fn(static)
+    torch.cuda.current_stream(device).wait_stream(stream)
+    torch.cuda.synchronize(device)
     try:
         with torch.cuda.graph(graph,stream=stream):out=fn(static)
-        errors=[];previous=None
+        errors=[]
+        previous=None
         for x in inputs:
             for a,b in zip(static,x):a.copy_(b)
-            ref=fn(x).clone();graph.replay();torch.cuda.synchronize(device);errors.append(rel(out,ref))
+            ref=fn(x).clone()
+            graph.replay()
+            torch.cuda.synchronize(device)
+            errors.append(rel(out,ref))
             if previous is not None and not torch.equal(previous,ref) and torch.equal(previous,out):raise RuntimeError('Stale GEMM graph output')
             previous=ref
         if max(errors)>.005:raise RuntimeError('Changing-input GEMM graph parity failure')
         return dict(graph_validated=True,graph_relative_rmse=errors,graph_ms=timed(torch,graph.replay,device,n=9)['gpu_ms_median'])
-    finally:graph.reset();torch.cuda.synchronize(device)
+    finally:
+        graph.reset()
+        torch.cuda.synchronize(device)
 
 @torch.inference_mode()
 def probe(device,path,mode):
@@ -128,43 +166,61 @@ def probe(device,path,mode):
     if 'kandinsky_graph_lab' not in sys.modules:load_local('kandinsky_graph_lab',pkg/'__init__.py',True)
     from kandinsky_graph_lab.precision import NVBackend
     from native_probe import timed
-    nv=NVBackend();payload=torch.load(path,map_location='cpu',weights_only=True);rows=[]
+    nv=NVBackend()
+    payload=torch.load(path,map_location='cpu',weights_only=True)
+    rows=[]
     for shape,data in payload.items():
-        b=tuple(t.to(device) for t in data['packed']);bias=None if data['bias'] is None else data['bias'].to(device)
-        xs=[x.to(device) for x in data['inputs']];scale=torch.stack([(x.abs().amax().float()/2688.).clamp_min(1e-12) for x in xs]).max()
-        def pack(x):q,s=nv.quant(x,scale);return q,scale,s
-        packed=[pack(x) for x in xs];refs=[nv.multiply(a,b,bias) for a in packed]
+        b=tuple(t.to(device) for t in data['packed'])
+        bias=None if data['bias'] is None else data['bias'].to(device)
+        xs=[x.to(device) for x in data['inputs']]
+        scale=torch.stack([(x.abs().amax().float()/2688.).clamp_min(1e-12) for x in xs]).max()
+        def pack(x):
+            q,s=nv.quant(x,scale)
+            return q,scale,s
+        packed=[pack(x) for x in xs]
+        refs=[nv.multiply(a,b,bias) for a in packed]
         row=dict(shape=shape,layer=data['name'],mode=mode,base_matmul_ms=timed(torch,lambda:nv.multiply(packed[0],b,bias),device,n=9)['gpu_ms_median'],base_pack_mm_ms=timed(torch,lambda:nv.multiply(pack(xs[0]),b,bias),device,n=9)['gpu_ms_median'])
         try:
             if mode in ('sparse-bf16','sparse-bf16-cutlass','sparse-fp16'):
                 # Real 2:4 compressed tensor, not dense zeroed GEMM masquerading as sparsity.
-                w=nv.unpack(b);p=prune_24(w);dt=torch.float16 if mode=='sparse-fp16' else torch.bfloat16
-                p=p.to(dt);sbias=None if bias is None else bias.to(dt)
+                w=nv.unpack(b)
+                p=prune_24(w)
+                dt=torch.float16 if mode=='sparse-fp16' else torch.bfloat16
+                p=p.to(dt)
+                sbias=None if bias is None else bias.to(dt)
                 if mode=='sparse-bf16-cutlass':torch.sparse.SparseSemiStructuredTensor._FORCE_CUTLASS=True
                 sp=torch.sparse.to_sparse_semi_structured(p)
                 fn=lambda x:F.linear(x[0].to(dt),sp,sbias).to(torch.bfloat16)
-                values=[fn((x,)) for x in xs];dense=[F.linear(x.to(dt),p,sbias).to(torch.bfloat16) for x in xs]
-                row['sparse_backend']=type(sp).__name__;row['sparse_dtype']=str(dt)
+                values=[fn((x,)) for x in xs]
+                dense=[F.linear(x.to(dt),p,sbias).to(torch.bfloat16) for x in xs]
+                row['sparse_backend']=type(sp).__name__
+                row['sparse_dtype']=str(dt)
                 row['sparse_vs_pruned_dense']=[rel(y,z) for y,z in zip(values,dense)]
                 if max(row['sparse_vs_pruned_dense'])>.015:raise RuntimeError('Sparse kernel failed pruned-dense parity')
                 row['pruning_error_vs_nvfp4']=[rel(y,z) for y,z in zip(values,refs)]
                 try:row['sparse_storage_bytes']=sp.values().numel()*sp.values().element_size()+sp.indices().numel()*sp.indices().element_size()
                 except Exception as e:row['sparse_storage_note']=str(e)[:300]
-                row['candidate_ms']=timed(torch,lambda:fn((xs[0],)),device,n=9)['gpu_ms_median'];row.update(graph_timing(fn,[(x,) for x in xs],device));row['scope']='BF16/FP16 2:4 feasibility only; not native sparse NVFP4'
+                row['candidate_ms']=timed(torch,lambda:fn((xs[0],)),device,n=9)['gpu_ms_median']
+                row.update(graph_timing(fn,[(x,) for x in xs],device))
+                row['scope']='BF16/FP16 2:4 feasibility only; not native sparse NVFP4'
             else:
-                router=Routes(nv,{shape:mode});fn=lambda p:router.execute(mode,p,b,bias)
-                errors=[rel(fn(p),ref) for p,ref in zip(packed,refs)];row['relative_rmse']=errors
+                router=Routes(nv,{shape:mode})
+                fn=lambda p:router.execute(mode,p,b,bias)
+                errors=[rel(fn(p),ref) for p,ref in zip(packed,refs)]
+                row['relative_rmse']=errors
                 if max(errors)>.02:raise RuntimeError('Packed GEMM equivalent-computation parity failed')
                 row['candidate_ms']=timed(torch,lambda:fn(packed[0]),device,n=9)['gpu_ms_median']
                 row['candidate_pack_mm_ms']=timed(torch,lambda:fn(pack(xs[0])),device,n=9)['gpu_ms_median']
                 row['base_graph']=graph_timing(lambda p:nv.multiply(p,b,bias),packed,device)
-                row.update(graph_timing(fn,packed,device));row['speedup_graph']=row['base_graph']['graph_ms']/max(row['graph_ms'],1e-9)
+                row.update(graph_timing(fn,packed,device))
+                row['speedup_graph']=row['base_graph']['graph_ms']/max(row['graph_ms'],1e-9)
                 from kandinsky_graph_lab.frontier052 import kernel_profile
                 row['candidate_kernel_profile']=kernel_profile(lambda:fn(packed[0]),device)
                 router.close()
             row['status']='ok'
         except Exception as e:row.update(status='failed',error=f'{type(e).__name__}: {str(e)[:800]}')
-        print('GEMM_FRONTIER_DIAGNOSTIC '+json.dumps(row),flush=True);rows.append(row)
+        print('GEMM_FRONTIER_DIAGNOSTIC '+json.dumps(row),flush=True)
+        rows.append(row)
         del xs,packed,refs,b,bias
     return dict(status='ok',mode=mode,rows=rows)
 

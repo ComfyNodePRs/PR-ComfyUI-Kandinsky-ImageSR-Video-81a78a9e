@@ -26,10 +26,13 @@ def prepared_torch(q,k,v,block=True):
     kh=(k-k.mean(dim=1,keepdim=True)).transpose(1,2).contiguous()
     qh=q.transpose(1,2)
     if block:
-        qg=qh.reshape(b,h,n//128,128,d);qm=qg.float().mean(dim=3,keepdim=True)
-        qc=(qg.float()-qm).to(q.dtype).reshape(b,h,n,d).contiguous();qm=qm.squeeze(3).to(q.dtype).contiguous()
+        qg=qh.reshape(b,h,n//128,128,d)
+        qm=qg.float().mean(dim=3,keepdim=True)
+        qc=(qg.float()-qm).to(q.dtype).reshape(b,h,n,d).contiguous()
+        qm=qm.squeeze(3).to(q.dtype).contiguous()
     else:
-        qm=qh.mean(dim=2,keepdim=True);qc=(qh-qm).contiguous()
+        qm=qh.mean(dim=2,keepdim=True)
+        qc=(qh-qm).contiguous()
     return qc,kh,v.transpose(1,2).contiguous(),torch.matmul(qm,kh.transpose(-2,-1)).float().contiguous()
 
 
@@ -54,12 +57,14 @@ def native_prepared(api,q,k,v,block=True):
         qc,qm=api.triton_group_mean(qh)
         if qc.shape!=qh.shape:raise RuntimeError('Sage3 group centering shape changed')
     else:
-        qm=qh.mean(dim=2,keepdim=True);qc=qh-qm
+        qm=qh.mean(dim=2,keepdim=True)
+        qc=qh-qm
     return qc,kh,v.transpose(1,2),torch.matmul(qm,kh.transpose(-2,-1)).float().contiguous()
 
 
 def fresh_hnd_key(k):
-    h=k.transpose(1,2);out=h.contiguous()
+    h=k.transpose(1,2)
+    out=h.contiguous()
     # The public API subtracts the key mean in-place. A shape with singleton
     # heads/tokens can be contiguous already; never modify caller storage.
     return out.clone() if out.data_ptr()==h.data_ptr() else out
@@ -67,8 +72,12 @@ def fresh_hnd_key(k):
 
 class SplitSage3:
     def __init__(self,fn,mode):
-        self.api=split_api(fn);self.mode=mode;self.block='basic' not in mode
-        self.strided_all=mode.startswith('sage3-native');self.strided_v=self.strided_all or mode=='sage3-fused-strided-v';self.checked=False
+        self.api=split_api(fn)
+        self.mode=mode
+        self.block='basic' not in mode
+        self.strided_all=mode.startswith('sage3-native')
+        self.strided_v=self.strided_all or mode=='sage3-fused-strided-v'
+        self.checked=False
     def prep(self,q,k,v):
         if q.shape[1]%128 or q.shape[-1]!=128:raise ValueError('Split Sage3 requires aligned 128-token groups and head dimension 128')
         if self.strided_all:return native_prepared(self.api,q,k,v,self.block)
@@ -94,22 +103,42 @@ class SplitSage3:
     def __call__(self,q,k,v):
         p=self.prep(q,k,v)
         if self.strided_v and not self.checked:
-            self.check_strided(p);self.checked=True
+            self.check_strided(p)
+            self.checked=True
         return self.core(self.quant(p),p[3],q.shape[1],q.dtype).transpose(1,2)
     def profile(self,q,k,v):
         def ms(fn):
-            fn();ts=[]
+            fn()
+            ts=[]
             for _ in range(7):
-                a=torch.cuda.Event(enable_timing=True);b=torch.cuda.Event(enable_timing=True);a.record();z=fn();b.record();b.synchronize();ts.append(a.elapsed_time(b));del z
+                a=torch.cuda.Event(enable_timing=True)
+                b=torch.cuda.Event(enable_timing=True)
+                a.record()
+                z=fn()
+                b.record()
+                b.synchronize()
+                ts.append(a.elapsed_time(b))
+                del z
             return statistics.median(ts)
-        p=self.prep(q,k,v);self.check_strided(p);z=self.quant(p)
+        p=self.prep(q,k,v)
+        self.check_strided(p)
+        z=self.quant(p)
         return dict(preprocessing_ms=ms(lambda:self.prep(q,k,v)),q_quant_ms=ms(lambda:self.api.scale_and_quant_fp4(p[0])),k_quant_ms=ms(lambda:self.api.scale_and_quant_fp4_permute(p[1])),v_quant_ms=ms(lambda:self.api.scale_and_quant_fp4_transpose(p[2])),raw_fp4_attention_ms=ms(lambda:self.core(z,p[3],q.shape[1],q.dtype)),total_ms=ms(lambda:self(q,k,v)),v_strided=self.strided_v)
 
 
 def _time(fn,device,repeats=8):
-    fn();torch.cuda.synchronize(device);values=[]
+    fn()
+    torch.cuda.synchronize(device)
+    values=[]
     for _ in range(repeats):
-        a=torch.cuda.Event(enable_timing=True);b=torch.cuda.Event(enable_timing=True);a.record();out=fn();b.record();b.synchronize();values.append(a.elapsed_time(b));del out
+        a=torch.cuda.Event(enable_timing=True)
+        b=torch.cuda.Event(enable_timing=True)
+        a.record()
+        out=fn()
+        b.record()
+        b.synchronize()
+        values.append(a.elapsed_time(b))
+        del out
     return statistics.median(values)
 
 
@@ -120,23 +149,37 @@ def _diag(label,**fields):
 
 def _graph_probe(fn,samples,device):
     from sage_setup import replay_metrics
-    static=tuple(t.clone() for t in samples[0]);stream=torch.cuda.Stream(device=device);stream.wait_stream(torch.cuda.current_stream(device))
+    static=tuple(t.clone() for t in samples[0])
+    stream=torch.cuda.Stream(device=device)
+    stream.wait_stream(torch.cuda.current_stream(device))
     with torch.cuda.stream(stream):
         for _ in range(2):fn(*static)
-    torch.cuda.current_stream(device).wait_stream(stream);torch.cuda.synchronize(device)
-    graph=torch.cuda.CUDAGraph();rows=[];previous=None
+    torch.cuda.current_stream(device).wait_stream(stream)
+    torch.cuda.synchronize(device)
+    graph=torch.cuda.CUDAGraph()
+    rows=[]
+    previous=None
     try:
         with torch.cuda.graph(graph,stream=stream):out=fn(*static)
         for sample in samples:
             for a,b in zip(static,sample):a.copy_(b)
             # Reference eager uses original input, not graph static outputs.
-            ref=fn(*sample).clone();torch.cuda.synchronize(device)
-            graph.replay();torch.cuda.synchronize(device);actual=out.clone()
-            row=replay_metrics(actual,ref,previous);row['transformer_gate']=bool(torch.allclose(actual.float(),ref.float(),rtol=.005,atol=.003));row['match']=row['match'] and row['transformer_gate'];rows.append(row);previous=ref
+            ref=fn(*sample).clone()
+            torch.cuda.synchronize(device)
+            graph.replay()
+            torch.cuda.synchronize(device)
+            actual=out.clone()
+            row=replay_metrics(actual,ref,previous)
+            row['transformer_gate']=bool(torch.allclose(actual.float(),ref.float(),rtol=.005,atol=.003))
+            row['match']=row['match'] and row['transformer_gate']
+            rows.append(row)
+            previous=ref
         if all(r['match'] for r in rows):latency=_time(graph.replay,device)
         else:latency=None
         return dict(graph_validated=all(r['match'] for r in rows),graph_checks=rows,graph_ms=latency)
-    finally:graph.reset();torch.cuda.synchronize(device)
+    finally:
+        graph.reset()
+        torch.cuda.synchronize(device)
 
 
 @torch.inference_mode()
@@ -149,9 +192,11 @@ def probe(mode,site,device,sample_path,stage='full'):
     host=torch.load(sample_path,map_location='cpu',weights_only=True)
     if len(host)<3 or any(len(t)!=3 for t in host):raise ValueError('Three actual transformer QKV samples required')
     samples=[tuple(x.to(device) for x in t) for t in host]
-    rows=[];previous=None
+    rows=[]
+    previous=None
     for q,k,v in samples:
-        z=s.execute(q,k,v);torch.cuda.synchronize(device)
+        z=s.execute(q,k,v)
+        torch.cuda.synchronize(device)
         if z.shape!=q.shape or z.dtype!=q.dtype or not bool(torch.isfinite(z).all()):raise RuntimeError('Invalid attention output')
         ref=torch.nn.functional.scaled_dot_product_attention(q.transpose(1,2),k.transpose(1,2),v.transpose(1,2)).transpose(1,2)
         err=float((z.float()-ref.float()).square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8))
@@ -159,7 +204,8 @@ def probe(mode,site,device,sample_path,stage='full'):
         # corrupted backend is not a useful candidate for visual review.
         if previous is not None and torch.equal(z,previous):raise RuntimeError('Stale actual activation output')
         if err>2:raise RuntimeError('Catastrophic attention deviation from SDPA')
-        previous=z.clone();row=dict(relative_rmse=err,ms=_time(lambda:s.execute(q,k,v),device))
+        previous=z.clone()
+        row=dict(relative_rmse=err,ms=_time(lambda:s.execute(q,k,v),device))
         if s.split:
             if s.split.strided_v:s.split.check_strided(s.split.prep(q,k,v))
             # Independent public API parity: detects incorrect layout/scale
@@ -171,18 +217,25 @@ def probe(mode,site,device,sample_path,stage='full'):
     result=dict(status='ok',mode=mode,site=site,eager_validated=True,graph_validated=False,eager_ms=statistics.median(r['ms'] for r in rows),real_samples=rows,api=s.origin)
     _diag('eager-valid',**result)
     if s.split:
-        result['breakdown']=s.split.profile(*samples[0]);_diag('split-breakdown',mode=mode,breakdown=result['breakdown'])
+        result['breakdown']=s.split.profile(*samples[0])
+        _diag('split-breakdown',mode=mode,breakdown=result['breakdown'])
     if stage=='core':
         if not s.split:raise ValueError('Core probe requires split Sage3')
         # Hold the actual packed allocations static and change every input
         # byte + scale + correction on each replay. Isolate the native core.
         packed=[]
         for t in samples:
-            p=s.split.prep(*t);z=s.split.quant(p);packed.append(tuple(x for pair in z for x in pair)+(p[3],))
+            p=s.split.prep(*t)
+            z=s.split.quant(p)
+            packed.append(tuple(x for pair in z for x in pair)+(p[3],))
         def core(*x):return s.split.core((x[0:2],x[2:4],x[4:6]),x[6],samples[0][0].shape[1],samples[0][0].dtype)
-        result['core_graph']=_graph_probe(core,packed,device);_diag('core-graph',mode=mode,checks=result['core_graph']);return result
+        result['core_graph']=_graph_probe(core,packed,device)
+        _diag('core-graph',mode=mode,checks=result['core_graph'])
+        return result
     if stage=='eager':return result
-    result.update(_graph_probe(s.execute,samples,device));_diag('full-graph',mode=mode,graph_validated=result['graph_validated'],graph_checks=result['graph_checks']);return result
+    result.update(_graph_probe(s.execute,samples,device))
+    _diag('full-graph',mode=mode,graph_validated=result['graph_validated'],graph_checks=result['graph_checks'])
+    return result
 
 
 def probe_result(res):
@@ -227,8 +280,10 @@ def restore_rank_rows(frozen,cal,approved):
     new data-dependent selection whose quality has not yet been reviewed."""
     def key(r):return (r['name'],r['family'],r['keep'],r['rank'])
     table={key(r):r for r in cal['rows'] if not r.get('error') and all(k in r for k in ('name','family','keep','rank'))}
-    old={key(r):r for r in frozen};table.update(old)
-    selected=[];changed=[]
+    old={key(r):r for r in frozen}
+    table.update(old)
+    selected=[]
+    changed=[]
     for r in approved:
         k=key(r)
         if k not in table:raise ValueError('Missing approved VAE calibration row '+str(k))
@@ -246,14 +301,26 @@ class QKVCollector:
     An IO error is reported but cannot invalidate the control.
     """
     def __init__(self,path):
-        self.path=path;self.active=bool(path);self.calls=0;self.samples=[];self.error=None
+        self.path=path
+        self.active=bool(path)
+        self.calls=0
+        self.samples=[]
+        self.error=None
     def __call__(self,q,k,v):
         if not self.active:return
         try:
             if self.calls in (0,24,49):self.samples.append(tuple(a.detach().to(device="cpu",copy=True).contiguous() for a in (q,k,v)))
             if self.calls==49:
                 from pathlib import Path
-                path=Path(self.path);tmp=path.with_suffix('.tmp');torch.save(self.samples,tmp);tmp.replace(path);self.active=False;self.samples.clear()
+                path=Path(self.path)
+                tmp=path.with_suffix('.tmp')
+                torch.save(self.samples,tmp)
+                tmp.replace(path)
+                self.active=False
+                self.samples.clear()
             self.calls+=1
         except (RuntimeError,OSError) as e:
-            self.error=f'{type(e).__name__}: {str(e)[:300]}';self.active=False;self.samples.clear();_diag('sample-save-error',error=self.error)
+            self.error=f'{type(e).__name__}: {str(e)[:300]}'
+            self.active=False
+            self.samples.clear()
+            _diag('sample-save-error',error=self.error)

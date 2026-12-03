@@ -13,14 +13,18 @@ PLANS={
 
 def affine_input(linear,scale,shift):
     """Fold fixed pre-linear affine into a new private FP16 linear."""
-    w=linear.weight.float(); bias=w@shift.float()
+    w=linear.weight.float()
+    bias=w@shift.float()
     if linear.bias is not None:bias=bias+linear.bias.float()
     out=torch.nn.Linear(linear.in_features,linear.out_features,bias=True,device=w.device,dtype=linear.weight.dtype)
-    with torch.no_grad():out.weight.copy_(w*scale.float()[None,:]);out.bias.copy_(bias)
+    with torch.no_grad():
+        out.weight.copy_(w*scale.float()[None,:])
+        out.bias.copy_(bias)
     return out
 
 def affine_output(linear,gate,extra=None):
-    w=linear.weight.float();bias=None if linear.bias is None else linear.bias.float()*gate.float()
+    w=linear.weight.float()
+    bias=None if linear.bias is None else linear.bias.float()*gate.float()
     if extra is not None:bias=extra.float() if bias is None else bias+extra.float()
     out=torch.nn.Linear(linear.in_features,linear.out_features,bias=bias is not None,device=w.device,dtype=linear.weight.dtype)
     with torch.no_grad():
@@ -31,12 +35,19 @@ def affine_output(linear,gate,extra=None):
 class FoldedBlock(torch.nn.Module):
     """Exact algebra before finite precision; private block only, fixed timestep."""
     def __init__(self,b,ti,K):
-        super().__init__();self.K=K;self.self_attention=b.self_attention;self.feed_forward=b.feed_forward
-        d=b.mod_table.shape[-1]//9;m=b.mod_table[ti].reshape(-1)
+        super().__init__()
+        self.K=K
+        self.self_attention=b.self_attention
+        self.feed_forward=b.feed_forward
+        d=b.mod_table.shape[-1]//9
+        m=b.mod_table[ti].reshape(-1)
         if m.numel()!=9*d:raise ValueError('Fold requires exactly one baked timestep')
-        a=self.self_attention;f=self.feed_forward
-        a.qkv=affine_input(a.qkv,m[d:2*d]+1,m[:d]);a.out_layer=affine_output(a.out_layer,m[2*d:3*d],b.xattn_bias_table[ti].reshape(-1))
-        f.in_layer=affine_input(f.in_layer,m[7*d:8*d]+1,m[6*d:7*d]);f.out_layer=affine_output(f.out_layer,m[8*d:])
+        a=self.self_attention
+        f=self.feed_forward
+        a.qkv=affine_input(a.qkv,m[d:2*d]+1,m[:d])
+        a.out_layer=affine_output(a.out_layer,m[2*d:3*d],b.xattn_bias_table[ti].reshape(-1))
+        f.in_layer=affine_input(f.in_layer,m[7*d:8*d]+1,m[6*d:7*d])
+        f.out_layer=affine_output(f.out_layer,m[8*d:])
     def forward(self,x,cos,sin,ti,cdt,rdt):
         x=(x.float()+self.self_attention(self.K._ln32(x).to(cdt),cos,sin).float()).to(rdt)
         return (x.float()+self.feed_forward(self.K._ln32(x).to(cdt)).float()).to(rdt)
@@ -48,10 +59,13 @@ def pack_fp4(w,axis):
     """
     if w.shape[axis]%16 or w.numel()%2:raise ValueError('FP4 block alignment')
     g=max(float(w.float().abs().amax())/2688.,1e-12)
-    a=w.float().movedim(axis,-1).contiguous();shape=a.shape;b=a.reshape(*shape[:-1],-1,16)
+    a=w.float().movedim(axis,-1).contiguous()
+    shape=a.shape
+    b=a.reshape(*shape[:-1],-1,16)
     s=(b.abs().amax(-1)/6/g).clamp(0,448).to(torch.float8_e4m3fn).float()*g
     s=s.clamp_min(2**-24).half().float()
-    v=(b/s.clamp_min(1e-30)[...,None]).abs();codes=torch.zeros_like(v,dtype=torch.uint8)
+    v=(b/s.clamp_min(1e-30)[...,None]).abs()
+    codes=torch.zeros_like(v,dtype=torch.uint8)
     # E2M1 positive levels 0,.5,1,1.5,2,3,4,6; midpoint ties to even.
     for i,mid in enumerate((.25,.75,1.25,1.75,2.5,3.5,5.)):
         codes+=(v>=mid if i%2 else v>mid).to(torch.uint8)
@@ -83,7 +97,9 @@ def reduced_positions(canvas,tile):
 def detail_reconstruct(neural,source):
     """Frequency residual from the original input plus conservative neural sharpening.
     Inputs NHWC [0,1]; output exact source canvas. No new learned weights."""
-    h,w=source.shape[1:3];a=neural.movedim(-1,1);b=source.movedim(-1,1)
+    h,w=source.shape[1:3]
+    a=neural.movedim(-1,1)
+    b=source.movedim(-1,1)
     up=F.interpolate(a,size=(h,w),mode='bicubic',align_corners=False)
     low=F.interpolate(b,size=a.shape[-2:],mode='bicubic',align_corners=False,antialias=True)
     low=F.interpolate(low,size=(h,w),mode='bicubic',align_corners=False)

@@ -26,19 +26,22 @@ THRESHOLDS={'NVFP4':.04,'FP8':.02}
 MIN_GPU_SPEEDUP=1.10
 
 def parse_cases(text):
-    cases=[]; seen=set()
+    cases=[]
+    seen=set()
     for line in text.splitlines():
         line=line.strip()
         if not line or line.startswith('#'): continue
         fields=[p.strip() for p in line.split('|')]
         if len(fields)==1: label,path,frame=f'clip {len(cases)+1}',fields[0],0
         elif len(fields) in (2,3):
-            label,path=fields[:2]; frame=int(fields[2]) if len(fields)==3 else 0
+            label,path=fields[:2]
+            frame=int(fields[2]) if len(fields)==3 else 0
         else: raise ValueError('Use path OR label | path | zero-based frame index')
         p=Path(path.strip('"')).expanduser().resolve()
         if not label or len(label)>100 or frame<0 or not p.is_file(): raise ValueError(f'Invalid calibration case {len(cases)+1}: check label, path and frame index')
         if p in seen: raise ValueError('Use different video files for independent calibration cases')
-        seen.add(p);cases.append((label,p,frame))
+        seen.add(p)
+        cases.append((label,p,frame))
     if not MIN_CASES<=len(cases)<=MAX_CASES: raise ValueError('Enter 4-8 distinct videos (6 recommended), one per line')
     return cases
 
@@ -55,9 +58,17 @@ def select_all(core):
 
 class TileProbe:
     def __init__(self,interrupt,log,timing=False):
-        self.interrupt=interrupt;self.log=log;self.timing=timing;self.rows=[];self.expected=[]
+        self.interrupt=interrupt
+        self.log=log
+        self.timing=timing
+        self.rows=[]
+        self.expected=[]
     def __call__(self,core,z,ti):
-        selected=select_all(core); self.expected=[n for n,_ in selected]; handles=[];seen=set();traced=set()
+        selected=select_all(core)
+        self.expected=[n for n,_ in selected]
+        handles=[]
+        seen=set()
+        traced=set()
         def hook(name):
             def run(mod,args,out):
                 self.interrupt()
@@ -86,7 +97,8 @@ class TileProbe:
 
 def normalize_frame(image,count,meta):
     if not isinstance(image,torch.Tensor): raise ValueError('Decoder did not return an IMAGE tensor')
-    meta['decoded_shape']=list(image.shape);meta['decoded_count']=count
+    meta['decoded_shape']=list(image.shape)
+    meta['decoded_count']=count
     if image.ndim!=4 or len(image)!=1 or count!=1 or min(image.shape[1:3])<1 or image.shape[-1] not in (1,3,4):
         raise ValueError(f'Expected one HWC frame with 1, 3 or 4 channels; got {list(image.shape)}, count={count}')
     image=image.detach().to('cpu',torch.float32)
@@ -118,23 +130,33 @@ def decode_ffmpeg(path,frame):
 
 
 def decode_case(loader,path,frame,case):
-    attempts=[];case['decode_attempts']=attempts;case['container_extension']=path.suffix.lower()
+    attempts=[]
+    case['decode_attempts']=attempts
+    case['container_extension']=path.suffix.lower()
     if loader is not None:
-        attempt={'decoder':'VHS'};attempts.append(attempt)
+        attempt={'decoder':'VHS'}
+        attempts.append(attempt)
         try:
             data=loader().load_video(video=str(path),force_rate=0,custom_width=0,custom_height=0,frame_load_cap=1,skip_first_frames=frame,select_every_nth=1,format='AnimateDiff')
-            image,count,_,info=data;del data,_
+            image,count,_,info=data
+            del data,_
             image=normalize_frame(image,count,attempt)
-            attempt['status']='complete';case['decoder']='VHS';case['loaded_fps']=info.get('loaded_fps') if isinstance(info,dict) else None
+            attempt['status']='complete'
+            case['decoder']='VHS'
+            case['loaded_fps']=info.get('loaded_fps') if isinstance(info,dict) else None
             if isinstance(info,dict):case['source_metadata']={k:info[k] for k in ('source_width','source_height','source_fps','loaded_width','loaded_height') if k in info}
             return image
         except Exception as e:
             if v.cancellation(e):raise
             attempt.update(status='failed',error=f'{type(e).__name__}: {str(e).replace(str(path),"<clip>")[:500]}')
-    v.interrupt();attempt={'decoder':'FFmpeg'};attempts.append(attempt)
+    v.interrupt()
+    attempt={'decoder':'FFmpeg'}
+    attempts.append(attempt)
     try:
         image=normalize_frame(decode_ffmpeg(path,frame),1,attempt)
-        attempt['status']='complete';case['decoder']='FFmpeg';case['loaded_fps']=None
+        attempt['status']='complete'
+        case['decoder']='FFmpeg'
+        case['loaded_fps']=None
         return image
     except Exception as e:
         if v.cancellation(e):raise
@@ -143,12 +165,15 @@ def decode_case(loader,path,frame,case):
 
 
 def center_tile(K,image,tile,overlap):
-    h,w=map(int,image.shape[1:3]); rectangular=True
+    h,w=map(int,image.shape[1:3])
+    rectangular=True
     try:th,tw,lh,lw,ph,pw,tops,lefts=grouped_tile_plan(K,h,w,2,tile,overlap,True)
     except ValueError as e:
         if 'No smaller aligned tile shape' not in str(e):raise
-        rectangular=False;th,tw,lh,lw,ph,pw,tops,lefts=grouped_tile_plan(K,h,w,2,tile,overlap,False)
-    top=min(tops,key=lambda t:abs(t+lh/2-h/2));left=min(lefts,key=lambda t:abs(t+lw/2-w/2))
+        rectangular=False
+        th,tw,lh,lw,ph,pw,tops,lefts=grouped_tile_plan(K,h,w,2,tile,overlap,False)
+    top=min(tops,key=lambda t:abs(t+lh/2-h/2))
+    left=min(lefts,key=lambda t:abs(t+lw/2-w/2))
     x=image[0,top:top+lh,left:left+lw,:3].detach().to('cpu',torch.float32).permute(2,0,1)[None]
     if x.shape[-2:]!=(lh,lw):x=F.pad(x,(0,lw-x.shape[-1],0,lh-x.shape[-2]),mode='replicate')
     px=F.interpolate(x,size=(th,tw),mode='bicubic',align_corners=False).clamp(0,1).permute(0,2,3,1).contiguous()
@@ -157,13 +182,17 @@ def center_tile(K,image,tile,overlap):
 
 def calibrate_tile(upstream,model,vae,image,creativity,overlap,probe):
     import comfy.model_management as mm
-    device=torch.device(model.patcher.load_device);mod=inspect.getmodule(type(upstream)); K=mod.K
+    device=torch.device(model.patcher.load_device)
+    mod=inspect.getmodule(type(upstream))
+    K=mod.K
     px,geometry=center_tile(K,image,int(model.tile),overlap)
     proxy=PhaseVAE(vae,device,mm,v.sync)
     z=(proxy.encode(px).float()*K.VAE_SCALE).to('cpu',torch.float32)
-    t=K.resolve_t(2,creativity,model.baked);ti=torch.tensor([K.t_index(t,model.baked)],dtype=torch.long,device=device)
+    t=K.resolve_t(2,creativity,model.baked)
+    ti=torch.tensor([K.t_index(t,model.baked)],dtype=torch.long,device=device)
     mm.load_models_gpu([model.patcher],memory_required=mod.STEP_MEMORY,force_full_load=True)
-    v.sync(device);started=time.perf_counter()
+    v.sync(device)
+    started=time.perf_counter()
     y=probe(model.patcher.model,z.to(device,torch.float32),ti)
     v.sync(device)
     if not torch.isfinite(y).all(): raise ValueError('Nonfinite original BF16 correction')
@@ -173,19 +202,26 @@ def calibrate_tile(upstream,model,vae,image,creativity,overlap,probe):
 def summarize(cases,expected,thresholds=None):
     thresholds=THRESHOLDS if thresholds is None else thresholds
     # Every requested case must be valid and independently decoded. Missing results are never treated as low error.
-    valid=[c for c in cases if c.get('status')=='complete']; enough=len(valid)>=MIN_CASES and len(valid)==len(cases)
-    indexes=[{r['layer']:r for r in c.get('layers',[])} for c in valid]; results=[]
+    valid=[c for c in cases if c.get('status')=='complete']
+    enough=len(valid)>=MIN_CASES and len(valid)==len(cases)
+    indexes=[{r['layer']:r for r in c.get('layers',[])} for c in valid]
+    results=[]
     totals={'BF16':0,'FP8':0,'NVFP4':0}
     for name in expected:
-        rows=[i.get(name,{}) for i in indexes]; macs=sum(math.prod(r['mkn']) for r in rows if 'mkn' in r)
+        rows=[i.get(name,{}) for i in indexes]
+        macs=sum(math.prod(r['mkn']) for r in rows if 'mkn' in r)
         entry={'layer':name,'sampled_linear_macs':macs,'cases_expected':len(cases),'modes':{}}
         for mode,limit in thresholds.items():
-            vals=[]; speeds=[]; hosts=[]; case_errors=[]
+            vals=[]
+            speeds=[]
+            hosts=[]
+            case_errors=[]
             for c,r in zip(valid,rows):
                 d=r.get('modes',{}).get(mode,{})
                 err=d.get('error_vs_captured',{}).get('relative_rmse')
                 if d.get('error') or not d.get('status') or err is None or not math.isfinite(err): continue
-                vals.append(err);case_errors.append({'case_id':c['case_id'],'relative_rmse':err})
+                vals.append(err)
+                case_errors.append({'case_id':c['case_id'],'relative_rmse':err})
                 if isinstance(d.get('speedup_dynamic_gpu'),(int,float)):speeds.append(d['speedup_dynamic_gpu'])
                 if isinstance(d.get('speedup_dynamic_host'),(int,float)):hosts.append(d['speedup_dynamic_host'])
             worst=max(vals,default=None)
@@ -194,7 +230,9 @@ def summarize(cases,expected,thresholds=None):
         # Prefer faster format when both qualify; numerical threshold is deliberately provisional.
         eligible=[m for m in thresholds if entry['modes'][m]['eligible']]
         chosen=max(eligible,key=lambda m:entry['modes'][m]['gpu_speedup_min_measured']) if eligible else 'BF16'
-        entry['proposed_precision']=chosen;totals[chosen]+=macs;results.append(entry)
+        entry['proposed_precision']=chosen
+        totals[chosen]+=macs
+        results.append(entry)
     total=sum(totals.values())
     return {'policy_status':'provisional; independent layer screen only' if enough else 'incomplete; no low-precision assignments',
             'rules':{'min_distinct_cases':MIN_CASES,'all_requested_cases_required':True,'worst_relative_rmse_limits':thresholds,'minimum_measured_gpu_speedup':MIN_GPU_SPEEDUP,'timing_scope':'first completed case only; 1 warmup / 3 samples per layer, not full-model speed'},
@@ -204,7 +242,9 @@ def summarize(cases,expected,thresholds=None):
 
 class ImageSRPrecisionCalibration:
     CATEGORY='image/upscaling/Kandinsky ImageSR Video'
-    RETURN_TYPES=(); FUNCTION='calibrate'; OUTPUT_NODE=True
+    RETURN_TYPES=()
+    FUNCTION='calibrate'
+    OUTPUT_NODE=True
     DESCRIPTION='Read-only precision calibration across 4-8 different clips. Paste one local path per line, or label | path | zero-based frame index. Produces a single diagnostic ZIP; no images or checkpoint writes.'
     @classmethod
     def INPUT_TYPES(cls):
@@ -214,18 +254,25 @@ class ImageSRPrecisionCalibration:
     @torch.inference_mode()
     def calibrate(self,model,vae,clips,creativity,overlap):
         import nodes
-        cases=parse_cases(clips); device=torch.device(model.patcher.load_device)
+        cases=parse_cases(clips)
+        device=torch.device(model.patcher.load_device)
         if device.type!='cuda':raise ValueError('Calibration requires CUDA BF16 model')
-        cls=nodes.NODE_CLASS_MAPPINGS.get('LVKandinskySRUpscale'); loader=nodes.NODE_CLASS_MAPPINGS.get('VHS_LoadVideoPath')
+        cls=nodes.NODE_CLASS_MAPPINGS.get('LVKandinskySRUpscale')
+        loader=nodes.NODE_CLASS_MAPPINGS.get('VHS_LoadVideoPath')
         if cls is None:raise RuntimeError('Install existing LVNodes')
-        upstream=cls();expected=[n for n,_ in select_all(model.patcher.model)]
+        upstream=cls()
+        expected=[n for n,_ in select_all(model.patcher.model)]
         report={'version':v.VERSION,'kind':'multiclip_precision_calibration','scope':'one actual center tile per video, native x2, independent BF16-input layer comparisons; not end-to-end quantization','expected_layers':expected,'block_count':len(expected)//6,'creativity':creativity,'overlap':overlap,'torch_version':torch.__version__,'gpu_name':torch.cuda.get_device_name(device),'cases':[],'trials':[]}
         try:report['comfy_kitchen_version']=importlib.metadata.version('comfy-kitchen')
         except importlib.metadata.PackageNotFoundError:report['comfy_kitchen_version']='not installed'
-        fingerprints=set();timing_done=False;started=time.perf_counter()
+        fingerprints=set()
+        timing_done=False
+        started=time.perf_counter()
         for idx,(label,path,frame) in enumerate(cases):
-            v.interrupt();v.log(f'Calibration case {idx+1}/{len(cases)}: {label} (frame {frame})')
-            tick=time.perf_counter(); case={'case_id':idx+1,'label':label,'frame_index_requested':frame,'status':'failed'}
+            v.interrupt()
+            v.log(f'Calibration case {idx+1}/{len(cases)}: {label} (frame {frame})')
+            tick=time.perf_counter()
+            case={'case_id':idx+1,'label':label,'frame_index_requested':frame,'status':'failed'}
             probe=TileProbe(v.interrupt,v.log,timing=not timing_done)
             try:
                 image=decode_case(loader,path,frame,case)
@@ -236,19 +283,29 @@ class ImageSRPrecisionCalibration:
                 case['frame_sha256']=fingerprint
                 case.update(calibrate_tile(upstream,model,vae,image,creativity,overlap,probe))
                 if {r['layer'] for r in probe.rows}!=set(expected) or len(probe.rows)!=len(expected):raise RuntimeError('Incomplete layer coverage')
-                fingerprints.add(fingerprint);case['status']='complete';timing_done=True
+                fingerprints.add(fingerprint)
+                case['status']='complete'
+                timing_done=True
             except Exception as e:
                 if v.cancellation(e):raise
-                case['error']=f'{type(e).__name__}: {str(e).replace(str(path), "<clip>")[:500]}';v.clear_cache()
+                case['error']=f'{type(e).__name__}: {str(e).replace(str(path), "<clip>")[:500]}'
+                v.clear_cache()
                 v.log('Calibration case failed: '+case['error'])
             finally:
-                case['layers']=probe.rows;case['layer_rows']=len(probe.rows);case['expected_layer_rows']=len(expected);case['timing_attempted']=probe.timing;case['wall_s']=time.perf_counter()-tick;report['cases'].append(case)
-        report['calibration_wall_s']=time.perf_counter()-started;report['summary']=summarize(report['cases'],expected)
+                case['layers']=probe.rows
+                case['layer_rows']=len(probe.rows)
+                case['expected_layer_rows']=len(expected)
+                case['timing_attempted']=probe.timing
+                case['wall_s']=time.perf_counter()-tick
+                report['cases'].append(case)
+        report['calibration_wall_s']=time.perf_counter()-started
+        report['summary']=summarize(report['cases'],expected)
         report['policy_sweep']={}
         for name,limits in [('conservative',THRESHOLDS),('balanced',{'NVFP4':.06,'FP8':.03}),('aggressive',{'NVFP4':.10,'FP8':.04})]:
             r=summarize(report['cases'],expected,limits)
             report['policy_sweep'][name]={k:r[k] for k in ('policy_status','rules','proposed_layer_counts','observed_linear_mac_fraction')}
             report['policy_sweep'][name]['assignments']={x['layer']:x['proposed_precision'] for x in r['layers']}
-        path=v.save_report(upstream,report);v.log(f"Calibration coverage: {report['summary']['completed_cases']}/{len(cases)} clips; "+report['summary']['policy_status'])
+        path=v.save_report(upstream,report)
+        v.log(f"Calibration coverage: {report['summary']['completed_cases']}/{len(cases)} clips; "+report['summary']['policy_status'])
         v.log('Calibration proposed layer counts: '+str(report['summary']['proposed_layer_counts']))
         return {'ui':{'text':[str(path)]},'result':()}

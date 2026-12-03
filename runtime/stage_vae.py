@@ -39,7 +39,8 @@ def merge_rows(prior,new):
     """New experiment wins; don't also edit descendants of replaced blocks."""
     names=[r['name'] for r in new]
     result=[r for r in prior if not any(r['name']==n or r['name'].startswith(n+'.') or n.startswith(r['name']+'.') for n in names)]+list(new)
-    check_disjoint([r['name'] for r in result]);return result
+    check_disjoint([r['name'] for r in result])
+    return result
 
 
 def check_disjoint(names):
@@ -51,8 +52,10 @@ def build(core,rows,bases,polyphase=POLYPHASE):
     mods={}
     for phase,rr in rows.items():mods.update(materialize(core,phase,rr,bases[phase]))
     for n in polyphase:
-        full='decoder.'+n;mods[full]=PolyphaseUpsample(core.get_submodule(full))
-    check_disjoint(list(mods));return mods
+        full='decoder.'+n
+        mods[full]=PolyphaseUpsample(core.get_submodule(full))
+    check_disjoint(list(mods))
+    return mods
 
 
 def summarize(rows):

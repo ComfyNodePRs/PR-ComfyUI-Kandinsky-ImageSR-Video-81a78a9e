@@ -21,16 +21,22 @@ def render(upstream,model,vae,x,creativity,overlap,mode,policy,rect,graph=False,
         if not callable(dynamic) or dynamic():raise Unavailable('Packed-only parameter relocation refused for dynamic or unknown Comfy model patcher; no manager mutation')
     fn=Correction(1.,'cuDNN') if mode=='BF16' else ExecutionCorrection(mode,policy,v.interrupt,v.sync,share_qkv=True,graph=graph,packed_only=packed)
     proxy=PhaseVAE(vae,device,mm,v.sync) if vae_backend=='existing' else ExecutionVAE(vae,device,mm,v.sync,backend=vae_backend)
-    v.sync(device);before=memory_snapshot(device);t=time.perf_counter()
+    v.sync(device)
+    before=memory_snapshot(device)
+    t=time.perf_counter()
     try:
         out,row=grouped(upstream,model,proxy,x,2,creativity,overlap,v.sync,v.interrupt,v.log,group_size=group_size,rectangular=rect,transformer_fn=fn)
-        out=out.detach().cpu().float();v.sync(device)
+        out=out.detach().cpu().float()
+        v.sync(device)
     except Exception as e:
         e.execution_telemetry={'quantization':fn.telemetry(),'engine':proxy.telemetry()}
         raise
     finally:
         if isinstance(proxy,ExecutionVAE):proxy.close_acceleration()
-    elapsed=time.perf_counter()-t;info=fn.telemetry();vi=proxy.telemetry();expected=len(x)*row['tiles_per_frame']
+    elapsed=time.perf_counter()-t
+    info=fn.telemetry()
+    vi=proxy.telemetry()
+    expected=len(x)*row['tiles_per_frame']
     if tuple(out.shape)!=(len(x),x.shape[1]*2,x.shape[2]*2,3) or not torch.isfinite(out).all():raise RuntimeError('Invalid reconstruction')
     if mode!='BF16':
         actual=info['delivered_graph_tiles'] if graph else info['transformer_tiles']
@@ -59,48 +65,74 @@ class ImageSRExecutionBenchmark(p.ImageSRPrecisionImages):
     @torch.inference_mode()
     def evaluate(self,model,vae,clips,input_limit,creativity,overlap):
         import nodes,folder_paths
-        cases=p.parse_clips(clips);device=torch.device(model.patcher.load_device)
+        cases=p.parse_clips(clips)
+        device=torch.device(model.patcher.load_device)
         if device.type!='cuda':raise ValueError('CUDA required')
-        policy=load_policy();validate_layout(model.patcher.model,policy)
-        cls=nodes.NODE_CLASS_MAPPINGS.get('LVKandinskySRUpscale');loader=nodes.NODE_CLASS_MAPPINGS.get('VHS_LoadVideoPath')
+        policy=load_policy()
+        validate_layout(model.patcher.model,policy)
+        cls=nodes.NODE_CLASS_MAPPINGS.get('LVKandinskySRUpscale')
+        loader=nodes.NODE_CLASS_MAPPINGS.get('VHS_LoadVideoPath')
         if cls is None:raise RuntimeError('Install original LVNodes')
-        upstream=cls();K=inspect.getmodule(type(upstream)).K
+        upstream=cls()
+        K=inspect.getmodule(type(upstream)).K
         root=Path(folder_paths.get_output_directory())/'kandinsky_imagesr_video_reports'/f'v{v.VERSION}-execution-{uuid.uuid4().hex[:10]}'
-        cap=capabilities();report={'version':v.VERSION,'kind':'execution_engine_screen','capabilities':cap,'patcher_type':type(model.patcher).__name__,'patcher_dynamic':model.patcher.is_dynamic() if callable(getattr(model.patcher,'is_dynamic',None)) else None,'gpu_name':torch.cuda.get_device_name(device),'torch_version':torch.__version__,'vae_dtype':str(vae.vae_dtype),'input_limit':input_limit,'factor':2,'creativity':creativity,'overlap':overlap,'cases':[],'trials':[],'selection':None,'evaluation_instructions':'Compare standalone PNGs within each clip/frame folder. BF16 is reference. Missing candidates are skipped/failed; see report.json. Send only matching report ZIP and ratings. Setup-inclusive wall and setup-excluded estimates are distinct.\n'}
-        selected=None;graph_ok=False;packed_ok=False;screened=False;started=time.perf_counter()
+        cap=capabilities()
+        report={'version':v.VERSION,'kind':'execution_engine_screen','capabilities':cap,'patcher_type':type(model.patcher).__name__,'patcher_dynamic':model.patcher.is_dynamic() if callable(getattr(model.patcher,'is_dynamic',None)) else None,'gpu_name':torch.cuda.get_device_name(device),'torch_version':torch.__version__,'vae_dtype':str(vae.vae_dtype),'input_limit':input_limit,'factor':2,'creativity':creativity,'overlap':overlap,'cases':[],'trials':[],'selection':None,'evaluation_instructions':'Compare standalone PNGs within each clip/frame folder. BF16 is reference. Missing candidates are skipped/failed; see report.json. Send only matching report ZIP and ratings. Setup-inclusive wall and setup-excluded estimates are distinct.\n'}
+        selected=None
+        graph_ok=False
+        packed_ok=False
+        screened=False
+        started=time.perf_counter()
         for cid,(label,path,first) in enumerate(cases,1):
-            case={'case_id':cid,'label':label,'first_frame':first,'status':'failed'};report['cases'].append(case)
+            case={'case_id':cid,'label':label,'first_frame':first,'status':'failed'}
+            report['cases'].append(case)
             try:
-                x=p.decode_pair(loader,path,first,input_limit,case,set(policy['calibration_frame_sha256']));h,w=x.shape[1:3];rect=True
+                x=p.decode_pair(loader,path,first,input_limit,case,set(policy['calibration_frame_sha256']))
+                h,w=x.shape[1:3]
+                rect=True
                 try:grouped_tile_plan(K,h,w,2,int(model.tile),overlap,True)
                 except ValueError as e:
                     if 'No smaller aligned tile shape' not in str(e):raise
                     rect=False
-                case['working_shape']=list(x.shape);case['rectangular']=rect
+                case['working_shape']=list(x.shape)
+                case['rectangular']=rect
                 def run(mode,graph=False,packed=False,vm='existing',data=x):return render(upstream,model,vae,data,creativity,overlap,mode,policy,rect,graph,packed,vm)
                 if not screened:
-                    warm,wr=run('BF16',data=x[:1]);del warm;report['trials'].append(dict(wr,case_id=cid,trial='warmup',status='complete'))
-                base,br=run('BF16');br.update(case_id=cid,trial='reference',status='complete');report['trials'].append(br);p.export_images(root,cid,first,'BF16',base,None,br)
+                    warm,wr=run('BF16',data=x[:1])
+                    del warm
+                    report['trials'].append(dict(wr,case_id=cid,trial='warmup',status='complete'))
+                base,br=run('BF16')
+                br.update(case_id=cid,trial='reference',status='complete')
+                report['trials'].append(br)
+                p.export_images(root,cid,first,'BF16',base,None,br)
                 def skip(name,reason):
-                    row={'case_id':cid,'trial':name,'status':'skipped','reason':reason};report['trials'].append(row);return row
+                    row={'case_id':cid,'trial':name,'status':'skipped','reason':reason}
+                    report['trials'].append(row)
+                    return row
                 nv_ref=None
                 def trial(name,mode,graph=False,packed=False,vm='existing'):
                     nonlocal nv_ref
-                    v.interrupt();v.log(f'Execution clip {cid}: {name}')
+                    v.interrupt()
+                    v.log(f'Execution clip {cid}: {name}')
                     try:
                         cand,row=run(mode,graph,packed,vm)
                         row.update(case_id=cid,trial=name,status='complete',quality=quality(base,cand,x),per_frame=[quality(base[i:i+1],cand[i:i+1],x[i:i+1]) for i in range(len(x))],speedup_including_setup=br['measured_wall_including_pack_s']/row['measured_wall_including_pack_s'])
                         if name=='optimized-NVFP4':nv_ref=cand
                         elif mode=='NVFP4' and vm=='existing' and nv_ref is not None:row['difference_vs_eager_NVFP4']=v.diff(nv_ref,cand)
-                        p.export_images(root,cid,first,name,cand,base,row);del cand
+                        p.export_images(root,cid,first,name,cand,base,row)
+                        del cand
                     except RestoreFailure as e:
                         report['trials'].append({'case_id':cid,'trial':name,'status':'fatal','error':str(e)})
-                        path=v.save_report(upstream,report);v.log('Fatal restoration diagnostic: '+str(path))
+                        path=v.save_report(upstream,report)
+                        v.log('Fatal restoration diagnostic: '+str(path))
                         raise
                     except Exception as e:
                         if v.cancellation(e):raise
-                        row={'case_id':cid,'trial':name,'status':'skipped' if isinstance(e,Unavailable) else 'failed','vae_optimization':vm,'error':f'{type(e).__name__}: {str(e)[:1000]}','execution_telemetry':getattr(e,'execution_telemetry',None)};v.log(f'{name}: {row["error"]}');v.clear_cache()
-                    report['trials'].append(row);return row
+                        row={'case_id':cid,'trial':name,'status':'skipped' if isinstance(e,Unavailable) else 'failed','vae_optimization':vm,'error':f'{type(e).__name__}: {str(e)[:1000]}','execution_telemetry':getattr(e,'execution_telemetry',None)}
+                        v.log(f'{name}: {row["error"]}')
+                        v.clear_cache()
+                    report['trials'].append(row)
+                    return row
                 nr=trial('optimized-NVFP4','NVFP4')
                 if not screened:
                     gr=trial('graph-NVFP4','NVFP4',graph=True) if cap['cuda_graph_api'] else skip('graph-NVFP4','CUDA Graph API unavailable')
@@ -123,7 +155,9 @@ class ImageSRExecutionBenchmark(p.ImageSRPrecisionImages):
                     if stack_vae:
                         trial('stacked-NVFP4','NVFP4',graph_ok,packed_ok,stack_vae)
                         trial('stacked-aggressive','aggressive',graph_ok,packed_ok,stack_vae)
-                    else:skip('stacked-NVFP4','No VAE candidate passed quality gate');skip('stacked-aggressive','No VAE candidate passed quality gate')
+                    else:
+                        skip('stacked-NVFP4','No VAE candidate passed quality gate')
+                        skip('stacked-aggressive','No VAE candidate passed quality gate')
                     screened=True
                 else:
                     if graph_ok:trial('graph-NVFP4','NVFP4',True)
@@ -131,14 +165,23 @@ class ImageSRExecutionBenchmark(p.ImageSRPrecisionImages):
                     if graph_ok and packed_ok:trial('graph-packed-NVFP4','NVFP4',True,True)
                     # Expensive TensorRT builds are deliberately limited to clip 1.
                     if selected=='graph':
-                        trial('VAE-graph','BF16',vm='graph');trial('stacked-NVFP4','NVFP4',graph_ok,packed_ok,'graph');trial('stacked-aggressive','aggressive',graph_ok,packed_ok,'graph')
-                    elif selected=='tensorrt':skip('stacked-NVFP4','TensorRT compilation feasibility screened on first clip only');skip('stacked-aggressive','TensorRT compilation feasibility screened on first clip only')
-                trailing,tr=run('BF16');tr.update(case_id=cid,trial='trailing_BF16',status='complete',difference=v.diff(base,trailing));report['trials'].append(tr);del trailing,base,x,nv_ref
+                        trial('VAE-graph','BF16',vm='graph')
+                        trial('stacked-NVFP4','NVFP4',graph_ok,packed_ok,'graph')
+                        trial('stacked-aggressive','aggressive',graph_ok,packed_ok,'graph')
+                    elif selected=='tensorrt':
+                        skip('stacked-NVFP4','TensorRT compilation feasibility screened on first clip only')
+                        skip('stacked-aggressive','TensorRT compilation feasibility screened on first clip only')
+                trailing,tr=run('BF16')
+                tr.update(case_id=cid,trial='trailing_BF16',status='complete',difference=v.diff(base,trailing))
+                report['trials'].append(tr)
+                del trailing,base,x,nv_ref
                 case['status']='partial' if any(r.get('case_id')==cid and r.get('status')=='failed' for r in report['trials']) else 'complete'
             except RestoreFailure:
                 raise
             except Exception as e:
                 if v.cancellation(e):raise
-                case['error']=f'{type(e).__name__}: {str(e).replace(str(path),"<clip>")[:800]}';v.clear_cache()
+                case['error']=f'{type(e).__name__}: {str(e).replace(str(path),"<clip>")[:800]}'
+                v.clear_cache()
         report['total_wall_before_archive_s']=time.perf_counter()-started
-        path=v.save_report(upstream,report);return {'ui':{'text':[str(path)]},'result':()}
+        path=v.save_report(upstream,report)
+        return {'ui':{'text':[str(path)]},'result':()}

@@ -16,12 +16,16 @@ def snapshot(stage,worker_pid=None):
     row={'stage':stage,'time':time.time(),'parent_pid':os.getpid(),'worker_pid':worker_pid,'output_mappings':mapping_stats()}
     try:
         import psutil
-        parent=psutil.Process();m=psutil.virtual_memory();row['system']={'total_bytes':m.total,'available_bytes':m.available,'used_percent':m.percent}
+        parent=psutil.Process()
+        m=psutil.virtual_memory()
+        row['system']={'total_bytes':m.total,'available_bytes':m.available,'used_percent':m.percent}
         def process(p):
             try:
-                m=p.memory_info();return {'pid':p.pid,'name':p.name(),'rss_bytes':m.rss,'private_bytes':getattr(m,'private',None),'vms_bytes':m.vms}
+                m=p.memory_info()
+                return {'pid':p.pid,'name':p.name(),'rss_bytes':m.rss,'private_bytes':getattr(m,'private',None),'vms_bytes':m.vms}
             except (psutil.Error,OSError):return {'pid':p.pid,'unavailable':True}
-        row['parent']=process(parent);row['children']=[process(p) for p in parent.children(recursive=True)]
+        row['parent']=process(parent)
+        row['children']=[process(p) for p in parent.children(recursive=True)]
         if worker_pid is not None:
             try:row['worker']=process(psutil.Process(worker_pid))
             except psutil.Error:row['worker']={'pid':worker_pid,'exited_or_unavailable':True}
@@ -42,8 +46,11 @@ def batch_memory_warning(frames,input_bytes,output_hw,memory):
             'Consider lowering VHS Meta Batch frames. Advisory only; actual peak may be higher.')
 
 def capture(state,stage):
-    worker=state.get('worker');proc=getattr(worker,'proc',None)
-    row=snapshot(stage,getattr(proc,'pid',None));state.setdefault('memory',[]).append(row);return row
+    worker=state.get('worker')
+    proc=getattr(worker,'proc',None)
+    row=snapshot(stage,getattr(proc,'pid',None))
+    state.setdefault('memory',[]).append(row)
+    return row
 
 def record_setup(state,line):
     if state is None:return
@@ -51,13 +58,17 @@ def record_setup(state,line):
     # Only archive exact report paths emitted by this job, within the report directory.
     if 'Report (share this,' in line or 'Crash checkpoint (send if process terminates):' in line:
         try:
-            path=Path(line.split('): ',1)[1]).resolve();root=state['report_root'].resolve()
+            path=Path(line.split('): ',1)[1]).resolve()
+            root=state['report_root'].resolve()
             if path.parent==root and path.suffix=='.zip':state.setdefault('setup_reports',set()).add(path)
         except (KeyError,IndexError,OSError,ValueError):pass
 
 def pack(state,status,worker_log=None):
-    root=state['report_root'];run=state['run_id'];root.mkdir(parents=True,exist_ok=True)
-    dest=root/f'production-{run}-report.zip';tmp=dest.with_suffix('.tmp')
+    root=state['report_root']
+    run=state['run_id']
+    root.mkdir(parents=True,exist_ok=True)
+    dest=root/f'production-{run}-report.zip'
+    tmp=dest.with_suffix('.tmp')
     try:
         with zipfile.ZipFile(tmp,'w',zipfile.ZIP_DEFLATED) as z:
             for path in sorted(root.glob(f'production-{run}-*.json')):z.write(path,path.name)
@@ -67,5 +78,6 @@ def pack(state,status,worker_log=None):
             if worker_log is not None and worker_log.is_file():z.write(worker_log,'worker-log.txt')
             for path in sorted(state.get('setup_reports',[])):
                 if path.is_file():z.write(path,'setup/'+path.name)
-        os.replace(tmp,dest);return dest
+        os.replace(tmp,dest)
+        return dest
     finally:tmp.unlink(missing_ok=True)

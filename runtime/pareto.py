@@ -16,10 +16,16 @@ def latent_shape(h,w,scale):
 class Correction:
     """Keep the source latent at native resolution; resize only velocity prediction."""
     def __init__(self, scale=1., attention='default'):
-        self.scale=scale; self.attention=attention; self.shapes={}; self.tokens=0; self.native_tokens=0
+        self.scale=scale
+        self.attention=attention
+        self.shapes={}
+        self.tokens=0
+        self.native_tokens=0
     def __call__(self,core,z,ti):
-        h,w=z.shape[-2:]; rh,rw=latent_shape(h,w,self.scale)
-        self.tokens+=rh*rw//4; self.native_tokens+=h*w//4
+        h,w=z.shape[-2:]
+        rh,rw=latent_shape(h,w,self.scale)
+        self.tokens+=rh*rw//4
+        self.native_tokens+=h*w//4
         self.shapes[f'{h}x{w} -> {rh}x{rw}']=self.shapes.get(f'{h}x{w} -> {rh}x{rw}',0)+1
         inp=z if (rh,rw)==(h,w) else F.interpolate(z,size=(rh,rw),mode='area')
         if self.attention=='cuDNN':
@@ -38,9 +44,11 @@ class Correction:
 def quality(reference,candidate,source):
     """Nonperceptual, bounded CPU diagnostics. No subjective quality percentage."""
     if reference.shape!=candidate.shape: return {'same_shape':False}
-    a=reference.detach().cpu().float()[...,:3]; b=candidate.detach().cpu().float()[...,:3]
+    a=reference.detach().cpu().float()[...,:3]
+    b=candidate.detach().cpu().float()[...,:3]
     if not torch.isfinite(b).all(): return {'nonfinite':True}
-    d=(a-b).abs(); mse=float(d.square().mean())
+    d=(a-b).abs()
+    mse=float(d.square().mean())
     # Absolute first differences as an edge/detail proxy, not a semantic quality score.
     ga=(a[:,:,1:]-a[:,:,:-1]).abs().mean()+(a[:,1:]-a[:,:-1]).abs().mean()
     gb=(b[:,:,1:]-b[:,:,:-1]).abs().mean()+(b[:,1:]-b[:,:-1]).abs().mean()

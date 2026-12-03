@@ -33,19 +33,25 @@ def probe_shape(h,w,channels):
 
 @torch.inference_mode()
 def collect_phase(s,prepared,phase,*,ranks=RANKS,widths=WIDTHS,exclude_upsample=False,probe_residuals=True):
-    part=getattr(s.eager.core,'encoder' if phase=='encode' else 'decoder');call=getattr(s.eager,phase)
-    fit=phase_data(s,prepared,phase);test=phase_data(s,prepared,phase,True)
+    part=getattr(s.eager.core,'encoder' if phase=='encode' else 'decoder')
+    call=getattr(s.eager,phase)
+    fit=phase_data(s,prepared,phase)
+    test=phase_data(s,prepared,phase,True)
     conv={n:m for n,m in part.named_modules() if n and eligible(m) and m.kernel_size==(3,3) and not n.endswith(('conv_in','conv_out')) and m.out_channels>=128 and not (exclude_upsample and ".upsample." in n)}
     blocks={n:m for n,m in part.named_modules() if n and probe_residuals and residual_eligible(m)}
-    stats={};cov={};handles=[]
+    stats={}
+    cov={}
+    handles=[]
     def observe(n,is_block):
         def hook(m,args,y):
-            h,w=y.shape[-2:];ls=[m.conv1,m.conv2] if is_block else [m]
+            h,w=y.shape[-2:]
+            ls=[m.conv1,m.conv2] if is_block else [m]
             channels=max(max(l.in_channels,l.out_channels) for l in ls)
             ph,pw=probe_shape(h,w,channels)
             stats[n]=dict(shape=[h,w],probe_shape=[ph,pw],cropped_probe=(ph,pw)!=(h,w),elements=h*w*channels,macs=h*w*sum(l.in_channels*l.out_channels*9 for l in ls))
             if not is_block:
-                step=max(1,math.ceil(math.sqrt(h*w/2048)));q=y[0,:,::step,::step].float().reshape(m.out_channels,-1)
+                step=max(1,math.ceil(math.sqrt(h*w/2048)))
+                q=y[0,:,::step,::step].float().reshape(m.out_channels,-1)
                 if m.bias is not None:q=q-m.bias.float()[:,None]
                 cov[n]=cov.get(n,0)+q@q.T/max(1,q.shape[1])
         return hook
@@ -55,9 +61,13 @@ def collect_phase(s,prepared,phase,*,ranks=RANKS,widths=WIDTHS,exclude_upsample=
         for d in fit:call(d)
     finally:
         for h in handles:h.remove()
-    bases={};rows=[];handles=[]
+    bases={}
+    rows=[]
+    handles=[]
     for n,c in cov.items():
-        v.interrupt();_,u=torch.linalg.eigh(c);bases[n]=u.flip(1).contiguous().cpu()
+        v.interrupt()
+        _,u=torch.linalg.eigh(c)
+        bases[n]=u.flip(1).contiguous().cpu()
     del cov
     # Replay on two real held-out tiles. Hooks never alter the original output.
     # Build at most one candidate at once.
@@ -68,15 +78,21 @@ def collect_phase(s,prepared,phase,*,ranks=RANKS,widths=WIDTHS,exclude_upsample=
             m=conv[n]
             options=[('pca',k,compressed_rank(m,k)) for k in ranks if compressed_rank(m,k)]
         elif n in blocks:
-            m=blocks[n];options=[('width',k,None) for k in widths]
+            m=blocks[n]
+            options=[('width',k,None) for k in widths]
             if m.conv1.in_channels==m.conv2.out_channels:options.append(('depth',0.,None))
         else:continue
         for family,k,rank in options:
-            row=dict(name=n,family=family,keep=k,rank=rank,**stats[n],samples=[]);rows.append(row);table.setdefault(n,[]).append(row)
+            row=dict(name=n,family=family,keep=k,rank=rank,**stats[n],samples=[])
+            rows.append(row)
+            table.setdefault(n,[]).append(row)
     def probe(n):
         def hook(m,args,expected):
             v.interrupt()
-            h,w=args[0].shape[-2:];ph,pw=stats[n]['probe_shape'];yy=(h-ph)//2;xx=(w-pw)//2
+            h,w=args[0].shape[-2:]
+            ph,pw=stats[n]['probe_shape']
+            yy=(h-ph)//2
+            xx=(w-pw)//2
             sample=args if (ph,pw)==(h,w) else (args[0][...,yy:yy+ph,xx:xx+pw].contiguous(),*args[1:])
             for r in table[n]:
                 try:
@@ -84,7 +100,8 @@ def collect_phase(s,prepared,phase,*,ranks=RANKS,widths=WIDTHS,exclude_upsample=
                     elif r['family']=='width':q=NarrowResidual(m,r['keep']).block
                     else:q=SkipResidual(m)
                     # Measure original via direct forward, bypassing this hook.
-                    ref,base=timed(lambda:m.forward(*sample),s.device);out,wall=timed(lambda:q(*sample),s.device)
+                    ref,base=timed(lambda:m.forward(*sample),s.device)
+                    out,wall=timed(lambda:q(*sample),s.device)
                     r['samples'].append(dict(layer_error(ref,out),reference_ms=1000*base,candidate_ms=1000*wall,speedup=base/max(wall,1e-9)))
                     del q,ref,out
                 except Exception as e:
@@ -112,9 +129,11 @@ def policy_rows(report,family,keep,coverage=1.):
 
 
 def materialize(core,phase,rows,bases):
-    prefix='encoder' if phase=='encode' else 'decoder';mods={}
+    prefix='encoder' if phase=='encode' else 'decoder'
+    mods={}
     for r in rows:
-        name=prefix+'.'+r['name'];m=core.get_submodule(name)
+        name=prefix+'.'+r['name']
+        m=core.get_submodule(name)
         if r['family']=='pca':q=ActivationRank(m,bases[r['name']][:,:r['rank']].to(m.weight.device))
         elif r['family']=='width':q=NarrowResidual(m,r['keep']).block
         else:q=StaticBypass()
@@ -128,13 +147,18 @@ class StaticBypass(torch.nn.Module):
 
 def mixed_pca_rows(report,threshold):
     """Looser measured-savings policy; forced variants remain independent."""
-    chosen={};gains={}
+    chosen={}
+    gains={}
     for r in report['rows']:
         if r['family']!='pca' or 'error' in r or len(r['samples'])!=2:continue
         if not all(math.isfinite(z['relative_rmse']) and z['relative_rmse']<=threshold and z['speedup']>1.02 for z in r['samples']):continue
         gain=min(z['reference_ms']-z['candidate_ms'] for z in r['samples'])
         # Approximate ranking only: do not treat crop wall as full-frame timing.
         if r.get('cropped_probe'):
-            h,w=r['shape'];ph,pw=r['probe_shape'];gain*=h*w/(ph*pw)
-        if gain>gains.get(r['name'],0):chosen[r['name']]=r;gains[r['name']]=gain
+            h,w=r['shape']
+            ph,pw=r['probe_shape']
+            gain*=h*w/(ph*pw)
+        if gain>gains.get(r['name'],0):
+            chosen[r['name']]=r
+            gains[r['name']]=gain
     return list(chosen.values())

@@ -36,7 +36,8 @@ def extract(archive,site):
                 if len(parts)<3 or parts[1] not in ('purelib','platlib'):continue
                 parts=parts[2:]
             if parts[-1].lower().endswith('.pth') or parts[-1].lower() in ('sitecustomize.py','usercustomize.py'):raise ValueError('Executable path hook refused')
-            dest=site.joinpath(*parts);dest.parent.mkdir(parents=True,exist_ok=True)
+            dest=site.joinpath(*parts)
+            dest.parent.mkdir(parents=True,exist_ok=True)
             with z.open(i) as f,dest.open('xb') as g:shutil.copyfileobj(f,g)
 
 def download(spec,path,interrupt):
@@ -45,29 +46,41 @@ def download(spec,path,interrupt):
         data=json.loads(f.read(4*1024**2))
     items=[x for x in data['urls'] if x['filename']==filename and not x.get('yanked') and x['digests']['sha256']==sha]
     if len(items)!=1:raise RuntimeError('Pinned PyPI wheel unavailable: '+filename)
-    url=items[0]['url'];size=items[0]['size'];u=urllib.parse.urlparse(url)
+    url=items[0]['url']
+    size=items[0]['size']
+    u=urllib.parse.urlparse(url)
     if u.scheme!='https' or u.hostname!='files.pythonhosted.org' or not 0<size<=256*1024**2:raise RuntimeError('Untrusted wheel URL/size')
-    h=hashlib.sha256();n=0
+    h=hashlib.sha256()
+    n=0
     with urllib.request.urlopen(url,timeout=20) as f,path.open('xb') as g:
         if urllib.parse.urlparse(f.geturl()).hostname!='files.pythonhosted.org':raise RuntimeError('Untrusted redirect')
         while True:
-            interrupt();b=f.read(1024**2)
+            interrupt()
+            b=f.read(1024**2)
             if not b:break
             n+=len(b)
             if n>size:raise ValueError('Wheel exceeds declared size')
-            h.update(b);g.write(b)
+            h.update(b)
+            g.write(b)
     if n!=size or h.hexdigest()!=sha:raise ValueError('Wheel hash/size mismatch')
 
 def install(user,kind,allowed,interrupt=lambda:None,log=print):
     cached=ready(user,kind)
     if cached:return cached
     if not allowed:raise RuntimeError('Private download not authorized: '+kind)
-    dest=target(user,kind);dest.parent.mkdir(parents=True,exist_ok=True)
+    dest=target(user,kind)
+    dest.parent.mkdir(parents=True,exist_ok=True)
     if dest.exists():raise RuntimeError('Incomplete private cache; remove only '+str(dest))
     with tempfile.TemporaryDirectory(prefix='stage-',dir=dest.parent) as temp:
-        temp=Path(temp);site=temp/'site';site.mkdir()
+        temp=Path(temp)
+        site=temp/'site'
+        site.mkdir()
         for spec in BUNDLES[kind]:
-            log('Private download: '+spec[2]);wheel=temp/spec[2];download(spec,wheel,interrupt);extract(wheel,site);wheel.unlink()
+            log('Private download: '+spec[2])
+            wheel=temp/spec[2]
+            download(spec,wheel,interrupt)
+            extract(wheel,site)
+            wheel.unlink()
         (site/MARKER).write_text(json.dumps(manifest(kind),sort_keys=True))
         try:site.rename(dest)
         except OSError:
@@ -79,24 +92,33 @@ def run_process(cmd,env,interrupt,log,timeout):
     import subprocess,time,threading,queue,signal
     kwargs={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP} if os.name=='nt' else {'start_new_session':True}
     proc=subprocess.Popen(cmd,env=env,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding='utf-8',errors='replace',**kwargs)
-    messages=queue.Queue();tail=[]
+    messages=queue.Queue()
+    tail=[]
     def read():
         for line in proc.stdout:messages.put(line.rstrip())
-    reader=threading.Thread(target=read,daemon=True);reader.start();tick=time.monotonic();heartbeat=tick
+    reader=threading.Thread(target=read,daemon=True)
+    reader.start()
+    tick=time.monotonic()
+    heartbeat=tick
     def drain():
         while True:
             try:line=messages.get_nowait()
             except queue.Empty:break
-            tail.append(line);del tail[:-30];log(line)
+            tail.append(line)
+            del tail[:-30]
+            log(line)
     try:
         while proc.poll() is None:
-            interrupt();drain()
+            interrupt()
+            drain()
             now=time.monotonic()
             if now-heartbeat>=20:
-                log(f'Isolated setup still running ({now-tick:.0f}s elapsed)');heartbeat=now
+                log(f'Isolated setup still running ({now-tick:.0f}s elapsed)')
+                heartbeat=now
             if now-tick>timeout:raise TimeoutError('Isolated qualification timed out')
             time.sleep(.2)
-        reader.join(timeout=2);drain()
+        reader.join(timeout=2)
+        drain()
         if proc.returncode:raise RuntimeError('Isolated child failed: '+ '\n'.join(tail)[-4000:])
     except BaseException:
         if proc.poll() is None:
@@ -119,5 +141,7 @@ from pathlib import Path
 if sys.argv[1]:Path(onnx.__file__).resolve().relative_to(Path(sys.argv[1]).resolve())
 b=io.BytesIO();torch.onnx.export(torch.nn.Identity(),(torch.ones(1,2),),b,opset_version=19,dynamo=False);onnx.checker.check_model(onnx.load_model_from_string(b.getvalue()))
 '''
-    try:run_process([sys.executable,'-B','-c',script,str(site or '')],os.environ.copy(),interrupt,lambda _:None,90);return True
+    try:
+        run_process([sys.executable,'-B','-c',script,str(site or '')],os.environ.copy(),interrupt,lambda _:None,90)
+        return True
     except (RuntimeError,OSError,TimeoutError):return False

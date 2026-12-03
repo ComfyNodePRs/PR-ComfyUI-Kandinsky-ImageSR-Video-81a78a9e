@@ -32,9 +32,12 @@ def build_decoder(s,samples,device,site,user,ident,precision,mark):
     from .consolidation import module_scope
     from .rtx_vae import RTXPhase
     from .parallel_benchmark import phase_policy,OPTIMIZED
-    d=load(ident);fp8=mode_key(precision)=='fp8';mods=materialize(s.eager.core,'decode',d['assignments'],d['bases'])
+    d=load(ident)
+    fp8=mode_key(precision)=='fp8'
+    mods=materialize(s.eager.core,'decode',d['assignments'],d['bases'])
     adapter=RTXPhase(s.eager.core,'decode',device,site,Path(user)/'kandinsky_rtx_cache'/('universal-'+PROFILE_SHA256[:16]+'-'+mode_key(precision)),checkpoint=mark,precision=phase_policy(OPTIMIZED)['decode'],architecture='original',fp8=('spatial','packed-channel') if fp8 else False)
-    adapter.isolated_validation=True;adapter.experimental_build_timeout=300
+    adapter.isolated_validation=True
+    adapter.experimental_build_timeout=300
     if fp8:adapter.frozen_activation_stats=d['activation_stats']
     try:
         with module_scope(s.eager.core,mods),s.normal.context():adapter.build(samples[0],samples)

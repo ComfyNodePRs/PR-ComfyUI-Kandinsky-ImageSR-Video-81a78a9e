@@ -74,15 +74,20 @@ def runtime_scope(site):
     site = str(Path(site).resolve())
     isolated=os.environ.get('KANDINSKY_ISOLATED_RTX')=='1'
     added=not isolated and site not in sys.path
-    removed=[];finder=None;handles=[]
+    removed=[]
+    finder=None
+    handles=[]
     old_bytecode=sys.dont_write_bytecode
     if isolated:
         # Also mask a donor path inherited from the parent, unless it is the
         # actual interpreter's own site-packages. Restore it on exit.
         if not _shared_site(site):
             for i,p in reversed(list(enumerate(sys.path))):
-                if p and Path(p).resolve()==Path(site):removed.append((i,p));sys.path.pop(i)
-        finder=RuntimeFinder(site);sys.meta_path.insert(0,finder)
+                if p and Path(p).resolve()==Path(site):
+                    removed.append((i,p))
+                    sys.path.pop(i)
+        finder=RuntimeFinder(site)
+        sys.meta_path.insert(0,finder)
     elif added:sys.path.append(site)
     sys.dont_write_bytecode=True
     try:
@@ -108,7 +113,9 @@ def load_runtime(site):
         if os.environ.get('KANDINSKY_ISOLATED_RTX')=='1' and (Path(site)/'_kandinsky_private_manifest.json').is_file():
             if not (Path(site)/'tensorrt_rtx').exists() and not (Path(site)/'tensorrt_rtx.py').exists():
                 for candidate in ('tensorrt_rtx_bindings','tensorrt_rtx_cu13_bindings'):
-                    if (Path(site)/candidate).exists():name=candidate;break
+                    if (Path(site)/candidate).exists():
+                        name=candidate
+                        break
         existing = sys.modules.get(name)
         spec = getattr(existing, '__spec__', None) if existing is not None else importlib.util.find_spec(name)
         origin = getattr(existing, '__file__', None) if existing is not None else getattr(spec, 'origin', None)
@@ -153,11 +160,14 @@ def child(site, device, action, *args, timeout=900, interrupt=None, allocator=No
                     break
                 except subprocess.TimeoutExpired: pass
         except TimeoutError:
-            proc.kill();output,_=proc.communicate()
+            proc.kill()
+            output,_=proc.communicate()
             if action not in ('native-video','validate-vae','build','vae-conv-layout','sage-real-probe','gemm-frontier','vae-kernel-frontier','sage-segmented-smoke','sparse058-smoke','sparse058-trt','winograd058','sparse059','winograd059'):raise
             timed_out=True
         except BaseException:
-            proc.kill();proc.communicate();raise
+            proc.kill()
+            proc.communicate()
+            raise
     result = {'action':action,'returncode':proc.returncode,'wall_s':time.monotonic()-started,'log_tail':output[-6000:],'timed_out':timed_out}
     if action=='sage-real-probe':
         result['sage_diagnostics']=[line[:24000] for line in output.splitlines() if line.startswith('SAGE_FRONTIER_DIAGNOSTIC ')][-12:]
@@ -182,16 +192,21 @@ def child(site, device, action, *args, timeout=900, interrupt=None, allocator=No
 def capability(models_dir, device, interrupt=None, site_override=None):
     result={'present':False,'onnx_present':importlib.util.find_spec('onnx') is not None,'required_version':VERSION,'install_attempted':False}
     try:
-        site=Path(site_override) if site_override else discover(models_dir);result['site']=str(site)
+        site=Path(site_override) if site_override else discover(models_dir)
+        result['site']=str(site)
     except (OSError,RuntimeError) as e:
-        result['error']=str(e);return result
+        result['error']=str(e)
+        return result
     if not result['onnx_present']:
-        result['error']='ONNX not installed in ComfyUI Python; no automatic installation';return result
+        result['error']='ONNX not installed in ComfyUI Python; no automatic installation'
+        return result
     # Do not load the parent native library until the exact interpreter and GPU
     # have passed a real native execution in a disposable child process.
     try: probe=child(site,device,'probe',timeout=180,interrupt=interrupt)
     except (OSError,TimeoutError) as e:
-        result['error']=str(e);return result
-    result['probe']=probe;result['present']=probe['ok']
+        result['error']=str(e)
+        return result
+    result['probe']=probe
+    result['present']=probe['ok']
     if not probe['ok']:result['error']='Child runtime probe failed; parent native import not attempted'
     return result

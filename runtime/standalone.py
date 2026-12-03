@@ -85,8 +85,12 @@ def unload_managed(mm, model, vae, device, sync, require_clear=True):
     patchers=(model.patcher,vae.patcher)
     if any(not callable(getattr(p,'loaded_size',None)) for p in patchers):
         raise Unavailable('Cannot verify managed GPU weight release')
-    sync(device);before=memory_snapshot(device)
-    mm.unload_all_models();sync(device);torch.cuda.empty_cache();sync(device)
+    sync(device)
+    before=memory_snapshot(device)
+    mm.unload_all_models()
+    sync(device)
+    torch.cuda.empty_cache()
+    sync(device)
     sizes=[int(p.loaded_size()) for p in patchers]
     after=memory_snapshot(device)
     # Additionally reject plainly resident original parameters (including virtual device tensors).
@@ -95,18 +99,23 @@ def unload_managed(mm, model, vae, device, sync, require_clear=True):
         resident.append(sum(t.numel()*t.element_size() for t in p.model.parameters() if t.device.type=='cuda'))
     result={'before':before,'after':after,'loaded_sizes':sizes,'original_cuda_parameter_bytes':resident,'verified_clear':not any(sizes+resident)}
     if require_clear and not result['verified_clear']:
-        e=Unavailable('Managed GPU weights not verified clear: loaded sizes='+str(sizes)+' CUDA parameter bytes='+str(resident));e.execution_telemetry={'managed_unload':result};raise e
+        e=Unavailable('Managed GPU weights not verified clear: loaded sizes='+str(sizes)+' CUDA parameter bytes='+str(resident))
+        e.execution_telemetry={'managed_unload':result}
+        raise e
     return result
 
 
 class StandaloneVAE(PhaseVAE):
     def __init__(self,vae,device,mm,sync,core,backend='existing'):
         super().__init__(vae,device,mm,sync)
-        self.core=core;self.backend=backend;self.adapters={}
+        self.core=core
+        self.backend=backend
+        self.adapters={}
     def begin(self,phase,shape):
         if self.phase==phase:return
         estimate=int(getattr(self.vae,'memory_used_'+phase)(shape,self.vae.vae_dtype))
-        m=memory_snapshot(self.device);free=m['device_free_bytes']+max(0,m['reserved_bytes']-m['allocated_bytes'])
+        m=memory_snapshot(self.device)
+        free=m['device_free_bytes']+max(0,m['reserved_bytes']-m['allocated_bytes'])
         self.events.append({'phase':phase,'shape':list(shape),'estimated_activation_bytes':estimate,'available_bytes':free,'manager_load':False})
         if estimate<=0 or free<estimate+512*1024**2:raise Unavailable('Standalone VAE scratch-memory gate rejected '+phase)
         self.phase=phase
@@ -114,13 +123,16 @@ class StandaloneVAE(PhaseVAE):
         if self.backend=='existing':return super().core_call(phase,x)
         if phase not in self.adapters:
             a=ExecutionVAE(self.vae,self.device,self.mm,self.sync,backend=self.backend)
-            a.core=self.core;self.adapters[phase]=a
+            a.core=self.core
+            self.adapters[phase]=a
         y=self.adapters[phase].core_call(phase,x)
-        self.core_batches[phase].append(len(x));return y
+        self.core_batches[phase].append(len(x))
+        return y
     # Intentionally no close_acceleration method: retain one compiled callable per phase
     # through all groups of this trial; only release at trial end.
     def close(self):
         for a in self.adapters.values():a.close_acceleration()
-        self.adapters.clear();self.core=None
+        self.adapters.clear()
+        self.core=None
     def telemetry(self):
         return dict(super().telemetry(),standalone=True,execution_backend=self.backend,accelerated_phases=[r for a in self.adapters.values() for r in a.accel_rows])

@@ -11,11 +11,13 @@ def valid_chunk(x,source_hw=None):
     return x.ndim==4 and x.shape[-1]==3 and min(x.shape[:3])>0 and (source_hw is None or tuple(x.shape[1:3])==tuple(source_hw))
 
 def plan(h,w,factor,mode,width,height,creativity,overlap):
-    h,w,factor,width,height,creativity=map(int,(h,w,factor,width,height,creativity));overlap=float(overlap)
+    h,w,factor,width,height,creativity=map(int,(h,w,factor,width,height,creativity))
+    overlap=float(overlap)
     if min(h,w)<1 or factor not in (1,2,4) or mode not in MODES or not 0<=creativity<=8 or not 0<=overlap<=.5 or min(width,height)<0:raise ValueError('Invalid production parameters')
     if mode=='Native scale' or (width==0 and height==0):oh,ow=h*factor,w*factor
     else:
-        oh=height or max(1,round(h*width/w));ow=width or max(1,round(w*height/h))
+        oh=height or max(1,round(h*width/w))
+        ow=width or max(1,round(w*height/h))
     if mode=='Exact - preserve input':nh,nw=h*factor,w*factor
     elif mode=='Exact - efficient pre-resize':nh,nw=math.ceil(oh/factor)*factor,math.ceil(ow/factor)*factor
     else:nh,nw=oh,ow
@@ -40,7 +42,8 @@ def native_target_plan(geom,policy=TARGET_POLICIES[0]):
     if policy not in TARGET_POLICIES:raise ValueError('Invalid target rendering preference')
     detail=native_detail_plan(geom)
     if detail is not geom or geom['size_mode']!='Direct target':return detail
-    h,w=geom['source_hw'];oh,ow=geom['output_hw']
+    h,w=geom['source_hw']
+    oh,ow=geom['output_hw']
     if oh<=h or ow<=w or oh>4*h or ow>4*w:return geom
     factor=2 if oh<=2*h and ow<=2*w else 4
     if (oh,ow)==(factor*h,factor*w):return geom
@@ -58,7 +61,8 @@ def native_target_plan(geom,policy=TARGET_POLICIES[0]):
 def area_detail(x,neural_hw,output_hw,intermediate):
     # Match the 2x diagnostic: round to the existing download precision,
     # convert to FP32, crop padding, then area interpolation.
-    h,w=output_hw;nh,nw=neural_hw
+    h,w=output_hw
+    nh,nw=neural_hw
     if min(h,w)<1 or nh<h or nw<w or (nh,nw)==(h,w) or x.shape[1]<nh or x.shape[2]<nw:raise ValueError('Invalid area downsample dimensions')
     return F.interpolate(x[:,:nh,:nw].to(intermediate).float().movedim(-1,1),size=(h,w),mode='area').movedim(1,-1).contiguous()
 
@@ -77,6 +81,7 @@ def layout(canvas,tile,overlap):
     return [(r,c,y,x) for r,y in enumerate(ys) for c,x in enumerate(xs)],ys,xs
 
 def pad_canvas(x,canvas):
-    h,w=x.shape[1:3];ch,cw=canvas
+    h,w=x.shape[1:3]
+    ch,cw=canvas
     if (h,w)==(ch,cw):return x
     return F.pad(x.movedim(-1,1),(0,cw-w,0,ch-h),mode='replicate').movedim(1,-1)

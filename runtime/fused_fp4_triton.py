@@ -5,7 +5,8 @@ from triton.language.extra.cuda import libdevice
 
 @triton.jit
 def kernel(X,S,A,C,Q,B,MAP,K:tl.constexpr,R:tl.constexpr,WIDTH:tl.constexpr,MODE:tl.constexpr,HI:tl.constexpr,MAPPED:tl.constexpr,PTX:tl.constexpr,PATH:tl.constexpr=0):
-    row=tl.program_id(0);i=tl.arange(0,WIDTH)
+    row=tl.program_id(0)
+    i=tl.arange(0,WIDTH)
     x=tl.load(X+row*K+i,i<K,other=0).to(tl.float32)
     if MODE==0:
         mean=tl.sum(x,0)/K
@@ -24,7 +25,8 @@ def kernel(X,S,A,C,Q,B,MAP,K:tl.constexpr,R:tl.constexpr,WIDTH:tl.constexpr,MODE
     local=tl.minimum((peak/6.)/global_s,448.).to(tl.float8e4nv)
     if PATH>=1:
         bits=local.to(tl.uint8,bitcast=True).to(tl.int32)
-        exp=(bits>>3)&15;man=bits&7
+        exp=(bits>>3)&15
+        man=bits&7
         local32=tl.where(exp==0,man.to(tl.float32)*.001953125,(1.+man.to(tl.float32)*.125)*tl.exp2(exp.to(tl.float32)-7.))
     else:local32=local.to(tl.float32)
     total=local32*global_s
@@ -53,7 +55,8 @@ def kernel(X,S,A,C,Q,B,MAP,K:tl.constexpr,R:tl.constexpr,WIDTH:tl.constexpr,MODE
             packed=tl.sum(flat<<shift,1).to(tl.uint8)
         elif HI:packed=(ev<<4)|od
         else:packed=(od<<4)|ev
-    j=tl.arange(0,WIDTH//2);tl.store(Q+row*(K//2)+j,packed,j<K//2)
+    j=tl.arange(0,WIDTH//2)
+    tl.store(Q+row*(K//2)+j,packed,j<K//2)
     g=tl.arange(0,WIDTH//16)
     if MAPPED:off=tl.load(MAP+row*(K//16)+g,g<K//16,other=0)
     else:off=((row//128)*(K//64)+g//4)*512+(row%32)*16+(row%128//32)*4+g%4

@@ -45,7 +45,8 @@ def cache_key(directory, identity):
     digest=hashlib.sha256(json.dumps(identity,sort_keys=True).encode())
     for path in sorted(Path(directory).rglob('*')):
         if path.is_file():
-            digest.update(str(path.relative_to(directory)).encode());digest.update(b'\0')
+            digest.update(str(path.relative_to(directory)).encode())
+            digest.update(b'\0')
             with path.open('rb') as f:
                 for block in iter(lambda:f.read(1024**2),b''):digest.update(block)
     return digest.hexdigest()
@@ -57,14 +58,20 @@ def select_engine(phase,graph_key,identity,cache,target,row,device,build,mark):
     options=workspace_options(phase)
     ordered=sorted(options,key=lambda w:not (cache/(key_for(w)+'.engine')).is_file())
     for workspace in ordered:
-        key=key_for(workspace);cached=cache/(key+'.engine')
+        key=key_for(workspace)
+        cached=cache/(key+'.engine')
         row.update(cache_key=key,cache_hit=cached.is_file(),cache_identity=dict(identity,workspace=workspace))
         if row['cache_hit']:return cached,cached
-        torch.cuda.synchronize(device);torch.cuda.empty_cache()
-        mem=memory_snapshot(device);attempt=dict(workspace=workspace,memory_before=mem);row['build_attempts'].append(attempt)
+        torch.cuda.synchronize(device)
+        torch.cuda.empty_cache()
+        mem=memory_snapshot(device)
+        attempt=dict(workspace=workspace,memory_before=mem)
+        row['build_attempts'].append(attempt)
         if mem['device_free_bytes']<workspace+3*GIB:raise Unavailable('RTX workspace headroom insufficient: '+str(mem))
         mark('child-engine-build-'+phase+'-'+str(workspace//GIB)+'GiB')
-        result=build(workspace);attempt['child']=result;row['build_child']=result
+        result=build(workspace)
+        attempt['child']=result
+        row['build_child']=result
         mark('child-engine-build-result-'+phase)
         if result['ok'] and target.is_file():return cached,target
         target.unlink(missing_ok=True)
@@ -75,22 +82,40 @@ def select_engine(phase,graph_key,identity,cache,target,row,device,build,mark):
 
 class RTXPhase:
     def __init__(self,core,phase,device,site,cache,checkpoint=None,precision="native",architecture="polyphase",originals=None,fp8=False):
-        self.core=core;self.phase=phase;self.device=device;self.site=site;self.cache=Path(cache);self.checkpoint=checkpoint
-        self.engine=self.context=self.runtime=self.logger=None;self.signature=None
+        self.core=core
+        self.phase=phase
+        self.device=device
+        self.site=site
+        self.cache=Path(cache)
+        self.checkpoint=checkpoint
+        self.engine=self.context=self.runtime=self.logger=None
+        self.signature=None
         if precision not in ("native","fp16","mixed","mixed-norm",*SELECTIVE_POLICIES):raise ValueError("Unknown RTX precision")
-        self.fp8=fp8;self.precision=precision;self.io_dtype=None;self.stream=None;self.architecture=architecture;self.originals=originals or {};self.output_buffer=None;self.output_bound=False
+        self.fp8=fp8
+        self.precision=precision
+        self.io_dtype=None
+        self.stream=None
+        self.architecture=architecture
+        self.originals=originals or {}
+        self.output_buffer=None
+        self.output_bound=False
         self.accel_rows=[dict(phase=phase,backend='tensorrt-rtx',precision=precision,architecture=architecture,delivered_calls=0,engine_executions=0)]
     def mark(self,stage):
         if self.checkpoint:self.checkpoint(stage)
     def build(self,x,samples=None):
-        start=time.perf_counter();row=self.accel_rows[0];wrapper=CoreMethod(self.core,self.phase).eval()
+        start=time.perf_counter()
+        row=self.accel_rows[0]
+        wrapper=CoreMethod(self.core,self.phase).eval()
         self.io_dtype=x.dtype if self.precision=='native' else torch.float16
         self.external_dtype=x.dtype
         self.cache.mkdir(parents=True,exist_ok=True)
         with tempfile.TemporaryDirectory(prefix='imagesr-rtx-',dir=self.cache) as tmp:
-            path=Path(tmp)/'phase.onnx';t=time.perf_counter();self.mark('onnx-export-'+self.phase)
+            path=Path(tmp)/'phase.onnx'
+            t=time.perf_counter()
+            self.mark('onnx-export-'+self.phase)
             if self.phase=='decode' and (self.architecture!='polyphase' or self.precision in ('mixed','mixed-norm',*SELECTIVE_POLICIES)):
-                export_wrapper,islands=export_variant(self.core,self.architecture,self.precision,self.originals);row['precision_islands']=islands
+                export_wrapper,islands=export_variant(self.core,self.architecture,self.precision,self.originals)
+                row['precision_islands']=islands
             else:export_wrapper=precision_wrapper(self.core,self.phase,self.io_dtype)
             example=x.to(dtype=self.io_dtype)
             pointwise=getattr(self,'experimental_pointwise',None)
@@ -126,7 +151,9 @@ class RTXPhase:
                     if v.cancellation(e):raise
                     row['fp8_emulation']={'status':'failed','error':f'{type(e).__name__}: {str(e)[:500]}'}
                 if capture and 'input' in capture:
-                    capture['peak']=stats[capture['name']];probe_path=Path(tmp)/'conv_probe.pt';torch.save(capture,probe_path)
+                    capture['peak']=stats[capture['name']]
+                    probe_path=Path(tmp)/'conv_probe.pt'
+                    torch.save(capture,probe_path)
                     try:row['fp8_real_conv_probe']=child(self.site,self.device,'fp8-conv',probe_path,allocator='native',timeout=300,interrupt=v.interrupt)
                     except Exception as e:
                         if v.cancellation(e):raise
@@ -153,7 +180,8 @@ class RTXPhase:
                 row['onnx_cast_targets']=dict(Counter(str(a.i) for n in graph.node if n.op_type=='Cast' for a in n.attribute if a.name=='to'))
                 del graph
             del export_wrapper,example
-            row['export_wall_s']=time.perf_counter()-t;row['engine_input_dtype']=str(self.io_dtype)
+            row['export_wall_s']=time.perf_counter()-t
+            row['engine_input_dtype']=str(self.io_dtype)
             identity=dict(schema=2,phase=self.phase,precision=self.precision,version=VERSION,site=str(self.site),gpu=torch.cuda.get_device_name(self.device),capability=torch.cuda.get_device_capability(self.device),torch=str(torch.__version__),cuda=str(torch.version.cuda))
             if self.phase=='decode' and (self.architecture!='polyphase' or self.precision not in ('native','fp16')):identity.update(schema=3,architecture=self.architecture)
             # Hash the graph once; workspace is a distinct key suffix. No build output in hash.
@@ -163,7 +191,8 @@ class RTXPhase:
             if pointwise:identity['experimental_pointwise']=pointwise
             if resample_rank:identity['experimental_resample_rank']=resample_rank
             if winograd:identity['experimental_winograd']=winograd
-            graph_key=cache_key(tmp,identity);row['build_attempts']=[]
+            graph_key=cache_key(tmp,identity)
+            row['build_attempts']=[]
             target=Path(tmp)/'new.engine'
             build_native=lambda workspace:child(self.site,self.device,'build',path,target,workspace,*([tuning] if tuning else []),timeout=getattr(self,'experimental_build_timeout',180 if self.fp8 and policy=='spatial-equalized' else 900),interrupt=v.interrupt)
             cached,source=select_engine(self.phase,graph_key,identity,self.cache,target,row,self.device,build_native,self.mark)
@@ -171,11 +200,14 @@ class RTXPhase:
                 # No experimental native engine is deserialized in the ComfyUI
                 # process. Verify it on real changing inputs before publishing.
                 self.mark('isolated-vae-validation-'+self.phase)
-                refs=[];inputs=[]
+                refs=[]
+                inputs=[]
                 for sample in (samples if samples is not None else (x,x*.91+.017)):
                     ref=wrapper(sample)
                     if not bool(torch.isfinite(ref).all()):raise Unavailable('Nonfinite eager phase reference')
-                    inputs.append(sample.detach().cpu().contiguous());refs.append(ref.detach().cpu().contiguous());del ref
+                    inputs.append(sample.detach().cpu().contiguous())
+                    refs.append(ref.detach().cpu().contiguous())
+                    del ref
                 validate_path=Path(tmp)/'validation.pt'
                 torch.save({'samples':inputs,'references':refs,'phase':self.phase,'fp8':bool(self.fp8),'control_engine':str(getattr(self,'comparison_engine',''))},validate_path)
                 del refs,inputs
@@ -188,18 +220,24 @@ class RTXPhase:
                     # trusting a corrupt/stale engine. No accepted cache deletion.
                     from .rtx_runtime import remaining_seconds
                     if remaining_seconds()>55:
-                        row['rejected_cached_validation']=validation;cached.unlink(missing_ok=True)
+                        row['rejected_cached_validation']=validation
+                        cached.unlink(missing_ok=True)
                         cached,source=select_engine(self.phase,graph_key,identity,self.cache,target,row,self.device,build_native,self.mark)
                         validation=child(self.site,self.device,'validate-vae',source,validate_path,allocator='native',timeout=45,interrupt=v.interrupt)
-                        row['isolated_validation']=validation;self.mark('isolated-vae-cache-retry-result-'+self.phase)
+                        row['isolated_validation']=validation
+                        self.mark('isolated-vae-cache-retry-result-'+self.phase)
                 if not validation.get('ok'):raise Unavailable('Isolated VAE engine validation failed: '+str(validation)[-1800:])
                 if not row['cache_hit']:os.replace(target,cached)
-                self.cached_engine=cached;self.signature=(tuple(x.shape),x.dtype,x.device)
+                self.cached_engine=cached
+                self.signature=(tuple(x.shape),x.dtype,x.device)
                 row.update(setup_wall_s=time.perf_counter()-start,input_dtype=str(x.dtype),engine_input_dtype=str(self.io_dtype),serialized_bytes=cached.stat().st_size,validation=validation.get('validation'),native_phase_median_ms=validation.get('candidate_median_ms'))
                 return
             self.mark('parent-engine-load-'+self.phase)
-            trt=load_runtime(self.site);self.logger=shared_logger(trt);self.runtime=trt.Runtime(self.logger)
-            self.engine=self.runtime.deserialize_cuda_engine(source.read_bytes());row['serialized_bytes']=source.stat().st_size
+            trt=load_runtime(self.site)
+            self.logger=shared_logger(trt)
+            self.runtime=trt.Runtime(self.logger)
+            self.engine=self.runtime.deserialize_cuda_engine(source.read_bytes())
+            row['serialized_bytes']=source.stat().st_size
             if self.engine is None:raise Unavailable('RTX engine deserialization failed; if cached, remove only this Kandinsky engine: '+cached.name)
             self.context=self.engine.create_execution_context()
             if self.context is None:raise Unavailable('RTX context creation failed')
@@ -207,7 +245,8 @@ class RTXPhase:
             row['io_formats']={}
             for name in ('input','output'):
                 if self.phase=='decode' and hasattr(self.engine,'get_tensor_format') and hasattr(trt,'TensorFormat'):
-                    fmt=self.engine.get_tensor_format(name);row['io_formats'][name]=str(fmt)
+                    fmt=self.engine.get_tensor_format(name)
+                    row['io_formats'][name]=str(fmt)
                     if fmt!=trt.TensorFormat.LINEAR:raise Unavailable('Nonlinear RTX IO not supported by contiguous Torch bindings: '+str(fmt))
                 if self.engine.get_tensor_location(name)!=trt.TensorLocation.DEVICE:raise Unavailable('RTX engine requires non-device binding')
                 if (self.engine.get_tensor_mode(name)==trt.TensorIOMode.INPUT)!=(name=='input'):raise Unavailable('RTX binding direction mismatch')
@@ -216,23 +255,32 @@ class RTXPhase:
                 for n,t in [('FLOAT',torch.float32),('HALF',torch.float16),('BF16',torch.bfloat16)]:
                     if hasattr(trt.DataType,n) and value==getattr(trt.DataType,n):return t
                 raise Unavailable('Unsupported RTX engine dtype: '+str(value))
-            self.output_shape=tuple(self.context.get_tensor_shape('output'));self.output_dtype=dtype('output')
+            self.output_shape=tuple(self.context.get_tensor_shape('output'))
+            self.output_dtype=dtype('output')
             if self.output_dtype!=self.io_dtype:raise Unavailable('RTX engine changed requested output dtype')
             if tuple(self.context.get_tensor_shape('input'))!=tuple(x.shape) or dtype('input')!=self.io_dtype or any(n<=0 for n in self.output_shape):raise Unavailable('RTX engine changed static shape or input dtype')
             if self.fp8:
                 try:
-                    ins=self.engine.create_engine_inspector();ins.execution_context=self.context
+                    ins=self.engine.create_engine_inspector()
+                    ins.execution_context=self.context
                     row['fp8_engine_inspector']=str(ins.get_engine_information(trt.LayerInformationFormat.JSON))[:60000]
                 except Exception as e:row['fp8_inspector_error']=str(e)[:400]
             self.stream=torch.cuda.Stream(device=self.device)
-            self.mark('parent-phase-validation-'+self.phase);checks=[]
+            self.mark('parent-phase-validation-'+self.phase)
+            checks=[]
             for sample in (samples if samples is not None else (x,x*.91+.017)):
-                ref=wrapper(sample);out=self.infer(sample);torch.cuda.synchronize(self.device)
+                ref=wrapper(sample)
+                out=self.infer(sample)
+                torch.cuda.synchronize(self.device)
                 if out.dtype!=ref.dtype or out.shape!=ref.shape or not torch.isfinite(out).all() or not torch.isfinite(ref).all():
                     row['invalid_output']={'reference':tensor_status(ref),'native':tensor_status(out)}
                     self.mark('phase-invalid-output-'+self.phase)
                     raise Unavailable('RTX output dtype/shape/finite validation failed: '+str(row['invalid_output']))
-                diff=(out.float()-ref.float()).abs();mae=float(diff.mean());rel=float(diff.square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8));checks.append(dict(mae=mae,relative_rmse=rel,reference_rms=float(ref.float().square().mean().sqrt()),output_rms=float(out.float().square().mean().sqrt()),output_min=float(out.float().min()),output_max=float(out.float().max())));row['validation']=checks
+                diff=(out.float()-ref.float()).abs()
+                mae=float(diff.mean())
+                rel=float(diff.square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8))
+                checks.append(dict(mae=mae,relative_rmse=rel,reference_rms=float(ref.float().square().mean().sqrt()),output_rms=float(out.float().square().mean().sqrt()),output_min=float(out.float().min()),output_max=float(out.float().max())))
+                row['validation']=checks
                 if self.fp8 and rel>20 and mae>10:
                     raise Unavailable('Catastrophic raw FP8 output corruption; not a perceptual threshold: '+str(checks[-1]))
                 row['phase_rmse_advisory_exceeded']=any(c['relative_rmse']>PHASE_RMSE_SCREEN for c in checks)
@@ -240,7 +288,8 @@ class RTXPhase:
                 # and finite values above are hard gates, independent of RMSE.
             if not row['cache_hit']:os.replace(target,cached)
             self.cached_engine=cached
-            self.signature=(tuple(x.shape),x.dtype,x.device);row.update(setup_wall_s=time.perf_counter()-start,runtime_version=str(trt.__version__),input_dtype=str(x.dtype),output_dtype=str(self.external_dtype),engine_output_dtype=str(self.output_dtype))
+            self.signature=(tuple(x.shape),x.dtype,x.device)
+            row.update(setup_wall_s=time.perf_counter()-start,runtime_version=str(trt.__version__),input_dtype=str(x.dtype),output_dtype=str(self.external_dtype),engine_output_dtype=str(self.output_dtype))
     def infer(self,x):
         caller=torch.cuda.current_stream(x.device)
         # RTX warns that default-stream enqueue can force device synchronization.
@@ -260,42 +309,73 @@ class RTXPhase:
                 self.output_bound=reuse
             if not self.context.execute_async_v3(self.stream.cuda_stream):raise RuntimeError('RTX execute_async_v3 failed')
             result=out.to(dtype=self.external_dtype)
-        caller.wait_stream(self.stream);result.record_stream(caller)
+        caller.wait_stream(self.stream)
+        result.record_stream(caller)
         self.accel_rows[0]['engine_executions']+=1
         return result
     def screen(self,samples,reference_call,repeats=7):
-        row=self.accel_rows[0];self.build(samples[0],samples)
+        row=self.accel_rows[0]
+        self.build(samples[0],samples)
         # Warm JIT/Inductor separately; time synchronized wall including boundary casts.
         def median(fn):
             import statistics
-            for x in samples:fn(x);torch.cuda.synchronize(self.device)
+            for x in samples:
+                fn(x)
+                torch.cuda.synchronize(self.device)
             times=[]
             for i in range(repeats):
-                v.interrupt();x=samples[i%len(samples)];torch.cuda.synchronize(self.device);t=time.perf_counter();y=fn(x);torch.cuda.synchronize(self.device);times.append((time.perf_counter()-t)*1000);del y
+                v.interrupt()
+                x=samples[i%len(samples)]
+                torch.cuda.synchronize(self.device)
+                t=time.perf_counter()
+                y=fn(x)
+                torch.cuda.synchronize(self.device)
+                times.append((time.perf_counter()-t)*1000)
+                del y
             return statistics.median(times),times
         if self.phase=='decode':
             import statistics
             for fn in (reference_call,self.infer):
-                for x in samples:fn(x);torch.cuda.synchronize(self.device)
-            rt=[];nt=[];ref_events=[];native_events=[]
+                for x in samples:
+                    fn(x)
+                    torch.cuda.synchronize(self.device)
+            rt=[]
+            nt=[]
+            ref_events=[]
+            native_events=[]
             for i in range(repeats):
-                v.interrupt();x=samples[i%len(samples)]
+                v.interrupt()
+                x=samples[i%len(samples)]
                 order=[(reference_call,rt,ref_events),(self.infer,nt,native_events)]
                 if i%2:order.reverse()
                 for fn,wall,events in order:
                     torch.cuda.synchronize(self.device)
-                    a=torch.cuda.Event(enable_timing=True);b=torch.cuda.Event(enable_timing=True)
-                    t=time.perf_counter();a.record();y=fn(x);b.record();b.synchronize()
-                    wall.append((time.perf_counter()-t)*1000);events.append(a.elapsed_time(b));del y
-            ref=statistics.median(rt);native=statistics.median(nt)
-            row['native_gpu_event_ms']=native_events;row['inductor_gpu_event_ms']=ref_events
+                    a=torch.cuda.Event(enable_timing=True)
+                    b=torch.cuda.Event(enable_timing=True)
+                    t=time.perf_counter()
+                    a.record()
+                    y=fn(x)
+                    b.record()
+                    b.synchronize()
+                    wall.append((time.perf_counter()-t)*1000)
+                    events.append(a.elapsed_time(b))
+                    del y
+            ref=statistics.median(rt)
+            native=statistics.median(nt)
+            row['native_gpu_event_ms']=native_events
+            row['inductor_gpu_event_ms']=ref_events
             row['timing_order']='paired alternating AB/BA; wall includes casts, event record and synchronization'
-        else:ref,rt=median(reference_call);native,nt=median(self.infer)
+        else:
+            ref,rt=median(reference_call)
+            native,nt=median(self.infer)
         row['inductor_validation']=[]
         for x in samples:
-            a=reference_call(x);b=self.infer(x);torch.cuda.synchronize(self.device)
+            a=reference_call(x)
+            b=self.infer(x)
+            torch.cuda.synchronize(self.device)
             if a.shape!=b.shape or a.dtype!=b.dtype or not torch.isfinite(a).all() or not torch.isfinite(b).all():raise Unavailable('Invalid matched Inductor validation output')
-            d=(a.float()-b.float()).abs();row['inductor_validation'].append(dict(mae=float(d.mean()),relative_rmse=float(d.square().mean().sqrt()/a.float().square().mean().sqrt().clamp_min(1e-8))))
+            d=(a.float()-b.float()).abs()
+            row['inductor_validation'].append(dict(mae=float(d.mean()),relative_rmse=float(d.square().mean().sqrt()/a.float().square().mean().sqrt().clamp_min(1e-8))))
             del a,b,d
         row['microbench']=dict(inductor_median_ms=ref,rtx_median_ms=native,inductor_ms=rt,rtx_ms=nt,speedup=ref/max(native,1e-9),samples=len(samples))
         self.mark('phase-screen-result-'+self.phase)
@@ -305,7 +385,8 @@ class RTXPhase:
             try:
                 if memory_snapshot(self.device)['device_free_bytes']<3*GIB:raise OSError('Less than 3 GiB free for optional child profiling')
                 with tempfile.TemporaryDirectory(prefix='imagesr-rtx-profile-',dir=self.cache) as tmp:
-                    sample=Path(tmp)/'sample.pt';torch.save(samples[0].to(dtype=self.io_dtype).detach().cpu(),sample)
+                    sample=Path(tmp)/'sample.pt'
+                    torch.save(samples[0].to(dtype=self.io_dtype).detach().cpu(),sample)
                     row['layer_profile']=child(self.site,self.device,'profile',self.cached_engine,sample,timeout=120,interrupt=v.interrupt)
             except (OSError,TimeoutError) as exc:row['layer_profile']={'ok':False,'error':str(exc)}
             self.mark('child-layer-profile-result-decode')
@@ -314,6 +395,13 @@ class RTXPhase:
         if phase!=self.phase:raise RuntimeError('Unexpected RTX phase')
         if self.signature is None:self.build(x)
         if (tuple(x.shape),x.dtype,x.device)!=self.signature:raise RuntimeError('RTX signature mismatch')
-        y=self.infer(x);self.accel_rows[0]['delivered_calls']+=1;return y
+        y=self.infer(x)
+        self.accel_rows[0]['delivered_calls']+=1
+        return y
     def close_acceleration(self):
-        torch.cuda.synchronize(self.device);self.context=self.engine=self.runtime=self.logger=self.stream=None;self.output_buffer=None;self.output_bound=False;self.core=None;self.originals={}
+        torch.cuda.synchronize(self.device)
+        self.context=self.engine=self.runtime=self.logger=self.stream=None
+        self.output_buffer=None
+        self.output_bound=False
+        self.core=None
+        self.originals={}

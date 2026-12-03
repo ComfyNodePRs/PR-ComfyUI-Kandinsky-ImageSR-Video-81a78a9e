@@ -21,7 +21,8 @@ def select_layers(core):
 
 def error_metrics(ref,out):
     if ref.shape!=out.shape: raise ValueError('Output shape mismatch')
-    a=ref.float(); b=out.float()
+    a=ref.float()
+    b=out.float()
     if not torch.isfinite(a).all() or not torch.isfinite(b).all(): raise ValueError('Nonfinite output')
     d=b-a
     rms=float(a.square().mean().sqrt())
@@ -38,13 +39,24 @@ def fp8_pack(x):
     return (x.float()/s).clamp(-448,448).to(torch.float8_e4m3fn),s
 
 def timed(fn,device,interrupt,warm=3,reps=5):
-    for _ in range(warm): interrupt(); fn()
+    for _ in range(warm):
+        interrupt()
+        fn()
     torch.cuda.synchronize(device)
-    gpu=[]; host=[]
+    gpu=[]
+    host=[]
     for _ in range(reps):
-        interrupt(); a=torch.cuda.Event(enable_timing=True); b=torch.cuda.Event(enable_timing=True)
-        t=time.perf_counter(); a.record(); y=fn(); b.record(); b.synchronize()
-        host.append((time.perf_counter()-t)*1000); gpu.append(a.elapsed_time(b)); del y
+        interrupt()
+        a=torch.cuda.Event(enable_timing=True)
+        b=torch.cuda.Event(enable_timing=True)
+        t=time.perf_counter()
+        a.record()
+        y=fn()
+        b.record()
+        b.synchronize()
+        host.append((time.perf_counter()-t)*1000)
+        gpu.append(a.elapsed_time(b))
+        del y
     return {'gpu_ms_median':statistics.median(gpu),'host_ms_median':statistics.median(host),'gpu_ms_samples':gpu,'host_ms_samples':host}
 
 def profile_names(fn,device):
@@ -52,7 +64,8 @@ def profile_names(fn,device):
     try:
         from torch.profiler import profile, ProfilerActivity
         with profile(activities=[ProfilerActivity.CPU,ProfilerActivity.CUDA]) as p:
-            fn(); torch.cuda.synchronize(device)
+            fn()
+            torch.cuda.synchronize(device)
         names=sorted({e.name for e in p.events() if 'CUDA' in str(e.device_type).upper()})
         return {'cuda_kernel_names':[n[:400] for n in names[:40]],'trace_status':'captured' if names else 'no CUDA events'}
     except Exception as e: return {'trace_status':f'{type(e).__name__}: {str(e)[:300]}'}
@@ -73,7 +86,8 @@ class NVBackend:
             raise ValueError('Unexpected NVFP4 packing format')
         return q,s,b
     def multiply(self,a,b,bias):
-        qa,sa,ba=a; qb,sb,bb=b
+        qa,sa,ba=a
+        qb,sb,bb=b
         return self.mm(qa,qb,sa,sb,ba,bb,bias=bias,out_dtype=torch.bfloat16)
     def unpack(self,p):
         q,s,b=p
@@ -85,25 +99,32 @@ def pad_rows(x):
 def packed_bytes(p): return sum(t.numel()*t.element_size() for t in p)
 
 def probe_layer(name,mod,x_cpu,y_cpu,interrupt,trace_modes=(), timing_reps=5, timing_warm=3):
-    w=mod.weight.detach(); device=w.device
+    w=mod.weight.detach()
+    device=w.device
     if device.type!='cuda' or w.dtype!=torch.bfloat16 or x_cpu.dtype!=torch.bfloat16:
         raise ValueError(f'Expected resident CUDA BF16 weights/activations, got {device}/{w.dtype}/{x_cpu.dtype}')
     if x_cpu.shape[-1]!=w.shape[1] or y_cpu.shape[-1]!=w.shape[0]: raise ValueError('Linear shape mismatch')
-    x=x_cpu.to(device).reshape(-1,w.shape[1]).contiguous(); w=w.contiguous()
+    x=x_cpu.to(device).reshape(-1,w.shape[1]).contiguous()
+    w=w.contiguous()
     bias=mod.bias.detach() if mod.bias is not None else None
     if bias is not None and (bias.dtype!=w.dtype or bias.device!=device): raise ValueError('Unexpected bias device/dtype')
-    ref=y_cpu.to(device).reshape(-1,w.shape[0]); m,k=x.shape; n=w.shape[0]
+    ref=y_cpu.to(device).reshape(-1,w.shape[0])
+    m,k=x.shape
+    n=w.shape[0]
     row={'layer':name,'mkn':[m,k,n],'input_shape':list(x_cpu.shape),'bias':bias is not None,'weight_bytes':w.numel()*w.element_size(),'modes':{}}
     linear=lambda:F.linear(x,w,bias)
-    baseline=error_metrics(ref,linear()); row['baseline_vs_captured']=baseline
+    baseline=error_metrics(ref,linear())
+    row['baseline_vs_captured']=baseline
     if baseline['relative_rmse']>.005: raise ValueError('Replayed BF16 does not match captured layer output')
     if timing_reps: row['bf16']=timed(linear,device,interrupt,warm=timing_warm,reps=timing_reps)
     xp=pad_rows(x)
     row['device_free_bytes_before_candidates']=int(torch.cuda.mem_get_info(device)[0])
     if k%16 or n%16:
-        row['modes']={p:{'error':'K/N not divisible by 16; skipped'} for p in ('FP8','NVFP4')}; return row
+        row['modes']={p:{'error':'K/N not divisible by 16; skipped'} for p in ('FP8','NVFP4')}
+        return row
     for mode in ('FP8','NVFP4'):
-        interrupt(); result={'implementation':'torch._scaled_mm FP8' if mode=='FP8' else 'comfy_kitchen explicit CUDA implementation','native_trace_verified':False}
+        interrupt()
+        result={'implementation':'torch._scaled_mm FP8' if mode=='FP8' else 'comfy_kitchen explicit CUDA implementation','native_trace_verified':False}
         try:
             if mode=='FP8':
                 pack=fp8_pack
@@ -123,26 +144,34 @@ def probe_layer(name,mod,x_cpu,y_cpu,interrupt,trace_modes=(), timing_reps=5, ti
                         return q,scale
                     result['activation_quantizer']='comfy_kitchen explicit CUDA FP8'
                 def mm(a,b):
-                    qa,sa=a; qb,sb=b
+                    qa,sa=a
+                    qb,sb=b
                     out=torch._scaled_mm(qa,qb.t(),scale_a=sa,scale_b=sb,bias=bias,out_dtype=torch.bfloat16)
                     if not isinstance(out,torch.Tensor): raise TypeError('Unexpected torch._scaled_mm result')
                     return out[:m]
                 def unpack(p): return (p[0].float()*p[1]).to(torch.bfloat16)
             else:
                 if torch.cuda.get_device_capability(device)[0]<10: raise RuntimeError('NVFP4 requires Blackwell or later')
-                nv=NVBackend(); result['backend_status']=nv.status; pack=nv.pack
+                nv=NVBackend()
+                result['backend_status']=nv.status
+                pack=nv.pack
                 def mm(a,b): return nv.multiply(a,b,bias)[:m]
                 unpack=nv.unpack
-            torch.cuda.synchronize(device); start=time.perf_counter(); pw=pack(w); torch.cuda.synchronize(device)
+            torch.cuda.synchronize(device)
+            start=time.perf_counter()
+            pw=pack(w)
+            torch.cuda.synchronize(device)
             result['weight_pack_wall_ms']=(time.perf_counter()-start)*1000
-            result['packed_weight_bytes']=packed_bytes(pw); pa=pack(xp)
+            result['packed_weight_bytes']=packed_bytes(pw)
+            pa=pack(xp)
             result['activation_padded_rows']=xp.shape[0]-m
             y=mm(pa,pw)
             if y.dtype!=torch.bfloat16: raise ValueError('Expected BF16 output')
             result['error_vs_captured']=error_metrics(ref,y)
             # Compare packed math to QDQ reference, not just original BF16.
             fake=F.linear(unpack(pa)[:m],unpack(pw),bias)
-            qdq=error_metrics(fake,y); result['kernel_vs_qdq']=qdq
+            qdq=error_metrics(fake,y)
+            result['kernel_vs_qdq']=qdq
             del fake,y
             if qdq['relative_rmse']>.035: raise ValueError('Packed GEMM disagrees with quantize/dequantize reference')
             if timing_reps:
@@ -164,15 +193,24 @@ def probe_layer(name,mod,x_cpu,y_cpu,interrupt,trace_modes=(), timing_reps=5, ti
 class PrecisionProbe:
     """First real rectangular tile: capture selected layer inputs/outputs once, then replay independently."""
     def __init__(self,interrupt,log):
-        self.interrupt=interrupt; self.log=log; self.correction=Correction(1.,'cuDNN'); self.done=False
+        self.interrupt=interrupt
+        self.log=log
+        self.correction=Correction(1.,'cuDNN')
+        self.done=False
         self.report={'scope':'one real tile, independent layer replays; not end-to-end quantized inference','layers':[]}
         try: self.report['comfy_kitchen_version']=importlib.metadata.version('comfy-kitchen')
         except importlib.metadata.PackageNotFoundError: self.report['comfy_kitchen_version']='not installed'
     def __call__(self,core,z,ti):
         if self.done: return self.correction(core,z,ti)
-        self.done=True; handles=[]; captured={}; capture_errors=[]; selected=[]
-        self.report['latent_shape']=list(z.shape); self.report['timestep']=ti.detach().cpu().tolist()
-        captured_bytes=0; cap=768*1024**2
+        self.done=True
+        handles=[]
+        captured={}
+        capture_errors=[]
+        selected=[]
+        self.report['latent_shape']=list(z.shape)
+        self.report['timestep']=ti.detach().cpu().tolist()
+        captured_bytes=0
+        cap=768*1024**2
         def hook(name):
             def f(mod,args,out):
                 nonlocal captured_bytes
@@ -192,12 +230,16 @@ class PrecisionProbe:
         try: out=self.correction(core,z,ti)
         finally:
             for h in handles: h.remove()
-        self.report['capture_errors']=capture_errors; self.report['captured_host_bytes']=captured_bytes
-        start=time.perf_counter(); traced=set()
+        self.report['capture_errors']=capture_errors
+        self.report['captured_host_bytes']=captured_bytes
+        start=time.perf_counter()
+        traced=set()
         for name,mod in selected:
-            self.interrupt(); self.log('Low precision layer: '+name)
+            self.interrupt()
+            self.log('Low precision layer: '+name)
             if name not in captured:
-                self.report['layers'].append({'layer':name,'error':'not captured'}); continue
+                self.report['layers'].append({'layer':name,'error':'not captured'})
+                continue
             x,y=captured.pop(name)
             try:
                 with torch.cuda.device(mod.weight.device):

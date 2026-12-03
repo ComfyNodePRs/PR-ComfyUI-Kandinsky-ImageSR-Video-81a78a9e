@@ -40,7 +40,10 @@ def main():
         from full_graph_probe import load_local
         # Load only the exact installed upstream node module with its relative
         # ksr_torch import; no unrelated third-party node initialization.
-        src=Path(job['upstream_node']);pkg=types.ModuleType('_kandinsky_setup_upstream');pkg.__path__=[str(src.parent)];sys.modules[pkg.__name__]=pkg
+        src=Path(job['upstream_node'])
+        pkg=types.ModuleType('_kandinsky_setup_upstream')
+        pkg.__path__=[str(src.parent)]
+        sys.modules[pkg.__name__]=pkg
         up=load_local(pkg.__name__+'.'+src.stem,src)
         nodes.NODE_CLASS_MAPPINGS['LVKandinskySRUpscale']=up.LVKandinskySRUpscale
         lab=load_local('_kandinsky_setup_lab',Path(__file__).with_name('__init__.py'),True)
@@ -52,7 +55,8 @@ def main():
         if identity(model,vae,job['vae_name'],up.LVKandinskySRUpscale(),folder_paths)!=job['identity']:
             raise RuntimeError('Isolated loader identity differs from parent; refusing profile')
         frames=torch.load(job['frames'],map_location='cpu',weights_only=True)
-        user=Path(job['user']);upstream=up.LVKandinskySRUpscale()
+        user=Path(job['user'])
+        upstream=up.LVKandinskySRUpscale()
         if (user/PENDING).is_file():
             try:pending=load_profile(user,job['identity'],job['site'],pending=True)
             except (RuntimeError,ValueError,KeyError,TypeError,OSError) as e:
@@ -67,8 +71,13 @@ def main():
             from _kandinsky_setup_lab.quantized import load_policy,validate_layout
             from _kandinsky_setup_lab.consolidation import phase_data
             import copy
-            base=job['reuse_profile'];cfg=copy.deepcopy(base['config']);precision=job.get('decoder_precision',ud.FP8)
-            policy=load_policy();validate_layout(model.patcher.model,policy);device=torch.device(job['device']);info={}
+            base=job['reuse_profile']
+            cfg=copy.deepcopy(base['config'])
+            precision=job.get('decoder_precision',ud.FP8)
+            policy=load_policy()
+            validate_layout(model.patcher.model,policy)
+            device=torch.device(job['device'])
+            info={}
             print('KANDINSKY_SETUP_STAGE 6',flush=True)
             print('Reusing qualified encoder; building requested universal decoder',flush=True)
             prepared=v.resize(frames[:4].cpu().float().contiguous(),2160,3840)
@@ -85,7 +94,11 @@ def main():
             pending=load_profile(user,job['identity'],job['site'],pending=True)
             resume_native(job,model,vae,upstream,folder_paths,frames,pending,publish_profile)
             return
-        node=ImageSRProductionSetup();node.auto_frames=frames;node.allow_private_downloads=False;node.production_rtx_site=job['site'];node.decoder_precision=job.get('decoder_precision',ud.FP8)
+        node=ImageSRProductionSetup()
+        node.auto_frames=frames
+        node.allow_private_downloads=False
+        node.production_rtx_site=job['site']
+        node.decoder_precision=job.get('decoder_precision',ud.FP8)
         node.evaluate(model,vae,'','Fit 720p',4,.25,job['vae_name'])
 def resume_native(job,model,vae,upstream,folder_paths,frames,pending,publish):
     import tempfile,torch,math
@@ -95,14 +108,21 @@ def resume_native(job,model,vae,upstream,folder_paths,frames,pending,publish):
     from rtx_runtime import child
     print('KANDINSKY_SETUP_STAGE 7',flush=True)
     print('Resuming from validated VAE engine checkpoint; final native verification only',flush=True)
-    device=torch.device(job['device']);unload_managed(mm,model,vae,device,v.sync,require_clear=True)
-    user=Path(job['user']);cache=Path(pending['cache']);cfg=dict(pending['config']);opts=cfg['frontier_options']
+    device=torch.device(job['device'])
+    unload_managed(mm,model,vae,device,v.sync,require_clear=True)
+    user=Path(job['user'])
+    cache=Path(pending['cache'])
+    cfg=dict(pending['config'])
+    opts=cfg['frontier_options']
     with tempfile.TemporaryDirectory(prefix='kandinsky-validate-',dir=user) as td:
-        root=Path(td);inp=root/'config.pt';out=root/'out.pt'
+        root=Path(td)
+        inp=root/'config.pt'
+        out=root/'out.pt'
         torch.save(dict(cfg,frames=v.resize(frames.cpu().float().contiguous(),720,1280),production_setup_screen=True),inp)
         res=child(job['site'],device,'native-video',job['identity']['source']['path'],job['checkpoint'],inp,cache,out,ud.native_mode(cfg.get('decoder_precision',ud.FP8)),timeout=240,allocator='native',isolated=True,interrupt=v.interrupt)
         if not res.get('ok') or not out.is_file():raise RuntimeError('Resumed native verification failed: '+str(res.get('log_tail',''))[-2000:])
-        ys=torch.load(out,map_location='cpu',weights_only=True);r=res['result']
+        ys=torch.load(out,map_location='cpu',weights_only=True)
+        r=res['result']
         if not isinstance(ys,list) or len(ys)!=len(frames) or any(tuple(y.shape)!=(1,2160,3840,3) or y.dtype!=torch.float32 or not bool(torch.isfinite(y).all()) for y in ys):raise RuntimeError('Resumed native output invalid')
         if not r.get('compiled_graph_count_stable') or not math.isfinite(float(r['warm_fps_including_preparation'])) or r['warm_fps_including_preparation']<=0:raise RuntimeError('Resumed native graph verification failed')
         del ys

@@ -5,9 +5,13 @@ def interval_overlap(spans):
     """
     spans=sorted((float(a),float(b)) for a,b in spans if b>=a)
     if not spans:return 0.
-    total=sum(b-a for a,b in spans);lo,hi=spans[0];union=0.
+    total=sum(b-a for a,b in spans)
+    lo,hi=spans[0]
+    union=0.
     for a,b in spans[1:]:
-        if a>hi:union+=hi-lo;lo,hi=a,b
+        if a>hi:
+            union+=hi-lo
+            lo,hi=a,b
         else:hi=max(hi,b)
     return max(0.,total-union-(hi-lo))
 

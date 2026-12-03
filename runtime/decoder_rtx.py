@@ -16,7 +16,8 @@ class PackedPolyphase(nn.Module):
         super().__init__()
         if not isinstance(source, PolyphaseUpsample):
             raise Unavailable('Packed polyphase requires existing validated phases')
-        a=source.phases[0]; c=a.out_channels
+        a=source.phases[0]
+        c=a.out_channels
         self.conv=nn.Conv2d(a.in_channels,4*c,3,padding=1,bias=a.bias is not None,device=a.weight.device,dtype=a.weight.dtype)
         with torch.no_grad():
             self.conv.weight.zero_()
@@ -31,7 +32,8 @@ class PackedPolyphase(nn.Module):
 class FloatIsland(nn.Module):
     """Explicit FP32 island with FP16 boundary; no implicit autocast."""
     def __init__(self,module):
-        super().__init__();self.module=module.float()
+        super().__init__()
+        self.module=module.float()
     def forward(self,x,*args,**kwargs):
         return self.module(x.float(),*args,**kwargs).to(x.dtype)
 
@@ -51,7 +53,9 @@ SELECTIVE_POLICIES={
 
 class TypedIsland(nn.Module):
     def __init__(self,module,dtype):
-        super().__init__();self.module=module.to(dtype=dtype);self.dtype=dtype
+        super().__init__()
+        self.module=module.to(dtype=dtype)
+        self.dtype=dtype
     def forward(self,x,*args,**kwargs):
         return self.module(x.to(self.dtype),*args,**kwargs).to(x.dtype)
 
@@ -64,11 +68,14 @@ class NarrowAttention(nn.Module):
     assumption that the runtime will fuse this graph; profile it on the GPU.
     """
     def __init__(self,old,dtype,scope):
-        super().__init__();self.dtype=dtype;self.scope=scope
+        super().__init__()
+        self.dtype=dtype
+        self.scope=scope
         for key in ('norm','q','k','v','proj_out'):setattr(self,key,getattr(old,key))
         self.scale=float(self.q.out_channels)**-0.25
     def forward(self,x):
-        h=self.norm(x);b,c,y,z=h.shape
+        h=self.norm(x)
+        b,c,y,z=h.shape
         q=self.q(h).flatten(2).transpose(1,2)
         k=self.k(h).flatten(2)
         v=self.v(h).flatten(2).transpose(1,2)
@@ -91,13 +98,15 @@ def selective_half(part,precision):
     attns={name:copy.deepcopy(m) for name,m in part.named_modules() if isinstance(m,PlainAttention)}
     if not attns:raise Unavailable('No recognized PlainAttention in decoder')
     norms={name:copy.deepcopy(m) for name,m in part.named_modules() if name and isinstance(m,nn.GroupNorm) and not any(name.startswith(a+'.') for a in attns)} if protect_norms else {}
-    part.half();islands=[]
+    part.half()
+    islands=[]
     for name,old in attns.items():
         if scope=='block':replace(part,name,TypedIsland(old,dtype))
         else:replace(part,name,NarrowAttention(part.get_submodule(name),dtype,scope))
         islands.append(name+':'+scope+':'+str(dtype))
     for name,old in norms.items():
-        replace(part,name,TypedIsland(old,dtype));islands.append(name+':norm:'+str(dtype))
+        replace(part,name,TypedIsland(old,dtype))
+        islands.append(name+':norm:'+str(dtype))
     return islands
 
 
@@ -109,7 +118,8 @@ def parameter_precision(part):
 
 def trace_nonfinite(wrapper,example):
     """Only on a failed eager sample; diagnose the first bad leaf, not timed."""
-    rows=[];hooks=[]
+    rows=[]
+    hooks=[]
     def record(name):
         def hook(module,inputs,output):
             if isinstance(output,torch.Tensor) and len(rows)<16 and not bool(torch.isfinite(output).all()):
@@ -155,7 +165,9 @@ def export_variant(core,architecture,precision,originals):
                 if name and (isinstance(m,nn.GroupNorm) or (precision=='mixed' and type(m).__name__ in ('AttnBlock','AttentionBlock','PlainAttention'))) and not any(name.startswith(p+'.') for p in saved):
                     saved[name]=copy.deepcopy(m).float()
         wrapper.half()
-        for name,m in saved.items():replace(part,name,FloatIsland(m));islands.append(name)
+        for name,m in saved.items():
+            replace(part,name,FloatIsland(m))
+            islands.append(name)
         if precision in ('mixed','mixed-norm') and not islands:raise Unavailable('No recognized normalization/attention precision islands')
     return wrapper,islands
 

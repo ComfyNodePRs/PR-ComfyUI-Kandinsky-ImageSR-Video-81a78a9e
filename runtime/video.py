@@ -49,20 +49,30 @@ def resize(x,h,w):
 def diff(a,b):
     if not isinstance(a,torch.Tensor) or not isinstance(b,torch.Tensor) or a.shape!=b.shape: return {'same_shape':False,'exact':False}
     # Chunk on leading dimension; avoid huge extra video allocations.
-    total=0.; maximum=0.; count=0; exact=True
+    total=0.
+    maximum=0.
+    count=0
+    exact=True
     for x,y in zip(a,b):
         d=(x.detach().float().cpu()-y.detach().float().cpu()).abs()
         if not torch.isfinite(d).all(): return {'same_shape':True,'exact':False,'nonfinite':True}
-        total+=float(d.sum()); maximum=max(maximum,float(d.max())); count+=d.numel()
+        total+=float(d.sum())
+        maximum=max(maximum,float(d.max()))
+        count+=d.numel()
         exact=exact and torch.equal(x.detach().cpu(),y.detach().cpu())
     return {'same_shape':True,'exact':exact,'mae':total/max(1,count),'max':maximum}
 
 class RepeatedLoads(logging.Filter):
-    def __init__(self): super().__init__(); self.seen=set(); self.suppressed=0
+    def __init__(self):
+        super().__init__()
+        self.seen=set()
+        self.suppressed=0
     def filter(self,record):
         msg=record.getMessage()
         if record.levelno==logging.INFO and 'prepared for dynamic VRAM loading' in msg and ('KandinskySRTransformer' in msg or 'AutoencodingEngine' in msg):
-            if msg in self.seen: self.suppressed+=1; return False
+            if msg in self.seen:
+                self.suppressed+=1
+                return False
             self.seen.add(msg)
         return True
 
@@ -84,7 +94,14 @@ def count_tiles(upstream,model,x,factor,overlap):
 
 class ProgressVAE:
     def __init__(self,vae,tiles,frames,label,cap=None):
-        self.vae=vae; self.tiles=tiles; self.n=0; self.cap=cap; self.bar=None; self.pbar=None; self.started=time.perf_counter(); self.stage=defaultdict(list)
+        self.vae=vae
+        self.tiles=tiles
+        self.n=0
+        self.cap=cap
+        self.bar=None
+        self.pbar=None
+        self.started=time.perf_counter()
+        self.stage=defaultdict(list)
         try:
             from tqdm.auto import tqdm
             self.bar=tqdm(total=tiles*frames if tiles else None,desc=label,unit='tile',dynamic_ncols=True)
@@ -95,11 +112,17 @@ class ProgressVAE:
         except ImportError: pass
     def __getattr__(self,n): return getattr(self.vae,n)
     def encode(self,*a,**kw):
-        interrupt(); t=time.perf_counter(); out=self.vae.encode(*a,**kw); self.stage['vae_encode'].append(time.perf_counter()-t)
+        interrupt()
+        t=time.perf_counter()
+        out=self.vae.encode(*a,**kw)
+        self.stage['vae_encode'].append(time.perf_counter()-t)
         if self.cap: self.cap.record('vae_encode',a,kw,out)
         return out
     def decode(self,*a,**kw):
-        interrupt(); t=time.perf_counter(); out=self.vae.decode(*a,**kw); self.stage['vae_decode'].append(time.perf_counter()-t)
+        interrupt()
+        t=time.perf_counter()
+        out=self.vae.decode(*a,**kw)
+        self.stage['vae_decode'].append(time.perf_counter()-t)
         if self.cap: self.cap.record('vae_decode',a,kw,out)
         self.n+=1
         if self.bar is not None:
@@ -124,7 +147,9 @@ def residency(model,vae):
     total=torch.cuda.get_device_properties(device).total_memory
     reserve=3*1024**3
     if size+reserve>total: raise RuntimeError('Conservative VRAM gate: weights + 3 GiB headroom exceed device memory')
-    t=time.perf_counter(); mm.load_models_gpu([model.patcher,vp],memory_required=reserve,force_full_load=True); sync(device)
+    t=time.perf_counter()
+    mm.load_models_gpu([model.patcher,vp],memory_required=reserve,force_full_load=True)
+    sync(device)
     return {'preload_s':time.perf_counter()-t,'weight_bytes':size,'headroom_bytes':reserve,'loaded_sizes':[int(p.loaded_size()) if hasattr(p,'loaded_size') else None for p in (model.patcher,vp)]}
 
 def clear_cache():
@@ -134,8 +159,14 @@ def clear_cache():
     except Exception: pass
 
 def run(upstream,model,vae,x,factor,creativity,overlap,backend,label,cap=None):
-    device=torch.device(model.patcher.load_device); sync(device)
-    start=time.perf_counter(); pre=None; hooks=[]; proxy=None; forward_times=[]; forward_starts=[]
+    device=torch.device(model.patcher.load_device)
+    sync(device)
+    start=time.perf_counter()
+    pre=None
+    hooks=[]
+    proxy=None
+    forward_times=[]
+    forward_starts=[]
     if backend=='Joint residency': pre=residency(model,vae)
     try:
         if label is not None or cap is not None:
@@ -151,7 +182,8 @@ def run(upstream,model,vae,x,factor,creativity,overlap,backend,label,cap=None):
         if label is not None or cap is not None: proxy=ProgressVAE(vae,tiles,len(x),label or 'Probe',cap)
         interrupt()
         result=upstream.upscale(model=model,vae=proxy if proxy is not None else vae,image=x,upscale_by=factor,creativity=creativity,overlap=overlap)
-        sync(device); wall=time.perf_counter()-start
+        sync(device)
+        wall=time.perf_counter()-start
     finally:
         for hook in hooks: hook.remove()
         if proxy is not None: proxy.close()
@@ -203,7 +235,10 @@ def merge(xs):
     raise ValueError('Varying scalar argument')
 
 class Capture:
-    def __init__(self): self.calls=defaultdict(list); self.errors={}; self.pending={}
+    def __init__(self):
+        self.calls=defaultdict(list)
+        self.errors={}
+        self.pending={}
     def before(self,name,args,kwargs):
         if len(self.calls[name])>=4 or name in self.errors: return
         try: self.pending[name]=(snapshot(args),snapshot(kwargs))
@@ -223,20 +258,33 @@ class Capture:
         except (TypeError,ValueError) as e: self.errors[name]=str(e)
 
 def probe_stage(fn,calls,n,device):
-    group=calls[:n]; a=merge([c[0] for c in group]); k=merge([c[1] for c in group]);
+    group=calls[:n]
+    a=merge([c[0] for c in group])
+    k=merge([c[1] for c in group])
     prepared=[(restore(aa),restore(kk)) for aa,kk,_ in group]
     expected=torch.cat([c[2].value for c in group],0)
     # Both inputs prepared before timing; serial and batch both include output transfer. Stage-only.
-    sync(device); start=time.perf_counter(); serial=[]
+    sync(device)
+    start=time.perf_counter()
+    serial=[]
     for aa,kk in prepared:
-        interrupt(); serial.append(fn(*aa,**kk).detach().cpu())
-    sync(device); serial_s=time.perf_counter()-start
+        interrupt()
+        serial.append(fn(*aa,**kk).detach().cpu())
+    sync(device)
+    serial_s=time.perf_counter()-start
     serial=torch.cat(serial,0)
-    interrupt(); sync(device); start=time.perf_counter(); batch=fn(*a,**k).detach().cpu(); sync(device); batch_s=time.perf_counter()-start
+    interrupt()
+    sync(device)
+    start=time.perf_counter()
+    batch=fn(*a,**k).detach().cpu()
+    sync(device)
+    batch_s=time.perf_counter()-start
     return {'batch':n,'serial_s':serial_s,'batch_s':batch_s,'speedup':serial_s/max(batch_s,1e-9),'serial_vs_original':diff(serial,expected),'batch_vs_serial':diff(batch,serial),'batch_vs_original':diff(batch,expected),'note':'Stage-only probe; batching not used in delivered video. Input preparation excluded for both timings; not end-to-end throughput.'}
 
 def probes(upstream,model,vae,x,factor,creativity,overlap):
-    device=torch.device(model.patcher.load_device); cap=Capture(); results={}
+    device=torch.device(model.patcher.load_device)
+    cap=Capture()
+    results={}
     if device.type!='cuda': return {'skipped':'CUDA probe only'}
     # A singleton source frame with multiple tiles supplies real arguments.
     try: run(upstream,model,vae,x[:1],factor,creativity,overlap,'Original','Capture probe',cap)
@@ -253,19 +301,26 @@ def probes(upstream,model,vae,x,factor,creativity,overlap):
                 if name=='transformer':
                     import comfy.model_management as mm
                     mm.load_models_gpu([model.patcher])
-                r=probe_stage(fn,cap.calls[name],n,device); results[name].append(r)
+                r=probe_stage(fn,cap.calls[name],n,device)
+                results[name].append(r)
                 log(f'{name} batch {n}: {r["speedup"]:.2f}x stage-only; delta={r["batch_vs_original"]}')
                 if not r['batch_vs_original'].get('same_shape'): break
             except Exception as e:
                 if cancellation(e): raise
-                results[name].append({'batch':n,'error':type(e).__name__+': '+str(e)[:300]}); clear_cache(); break
+                results[name].append({'batch':n,'error':type(e).__name__+': '+str(e)[:300]})
+                clear_cache()
+                break
     return results
 
 def resolve_audio(audio,final,frames,fps):
     if not final or audio is None: return None
-    try: waveform=audio['waveform']; rate=int(audio['sample_rate'])
+    try:
+        waveform=audio['waveform']
+        rate=int(audio['sample_rate'])
     except Exception as e:
-        if 'Output file does not contain any stream' in str(e) or 'matches no streams' in str(e): log('No audio stream; video only'); return None
+        if 'Output file does not contain any stream' in str(e) or 'matches no streams' in str(e):
+            log('No audio stream; video only')
+            return None
         raise
     if not isinstance(waveform,torch.Tensor) or rate<=0: raise ValueError('Invalid audio input')
     return {'waveform':waveform[..., :round(frames/fps*rate)],'sample_rate':rate}
@@ -273,7 +328,9 @@ def resolve_audio(audio,final,frames,fps):
 def batch_state(meta,prompt,uid,audio,signature):
     if meta is None: return {'frames':0,'chunks':0,'backend':None,'audio':audio,'signature':signature},True,None
     store=getattr(meta,'_imagesr_video_state',None)
-    if store is None: store={}; setattr(meta,'_imagesr_video_state',store)
+    if store is None:
+        store={}
+        setattr(meta,'_imagesr_video_state',store)
     # VHS reset() calls __init__ on the same object, so use prompt requeue to reset custom state.
     requeue=None
     try: requeue=int(prompt[str(meta.unique_id)]['inputs'].get('requeue',0))
@@ -287,14 +344,17 @@ REPORT_MAX_BYTES = 5_000_000
 
 def save_report(upstream,report):
     import folder_paths
-    root=Path(folder_paths.get_output_directory())/'kandinsky_imagesr_video_reports'; root.mkdir(parents=True,exist_ok=True)
+    root=Path(folder_paths.get_output_directory())/'kandinsky_imagesr_video_reports'
+    root.mkdir(parents=True,exist_ok=True)
     run_id=f'v{VERSION}-{uuid.uuid4().hex[:10]}'
     path=root/f'{run_id}-report.zip'
     evaluation=root/f'{run_id}-evaluation.zip'
     report['run_id']=run_id
     report['report_max_bytes']=REPORT_MAX_BYTES
-    module=inspect.getmodule(type(upstream)); k=getattr(module,'K',None)
-    sources={}; source_text={}
+    module=inspect.getmodule(type(upstream))
+    k=getattr(module,'K',None)
+    sources={}
+    source_text={}
     try:
         import comfy.sd as sd
         source_text['comfy_vae_class.py']=inspect.getsource(sd.VAE)
@@ -302,7 +362,8 @@ def save_report(upstream,report):
     for name,mod in [('upstream_node.py',module),('upstream_ksr_torch.py',k)]:
         try: source_text[name]=inspect.getsource(mod)
         except (TypeError,OSError): sources[name]='unavailable'
-    assets=[]; wants_evaluation=False
+    assets=[]
+    wants_evaluation=False
     for row in report.get('trials',[]):
         if 'diagnostic_media' in row or 'comparison_png' in row or 'diagnostic_media_errors' in row:
             wants_evaluation=True
@@ -353,15 +414,23 @@ def save_comparison(ref,cand):
     # Downscaled overview plus 1:1 detail crops, including the largest mean-error region.
     from PIL import Image
     import folder_paths
-    root=Path(folder_paths.get_output_directory())/'kandinsky_imagesr_video_reports'; root.mkdir(parents=True,exist_ok=True)
-    h0,w0=ref.shape[1:3]; scale=min(1.,1280/max(h0,w0)); h,w=max(1,round(h0*scale)),max(1,round(w0*scale))
-    a=ref[:1].detach().cpu().float()[...,:3]; b=cand[:1].detach().cpu().float()[...,:3]
+    root=Path(folder_paths.get_output_directory())/'kandinsky_imagesr_video_reports'
+    root.mkdir(parents=True,exist_ok=True)
+    h0,w0=ref.shape[1:3]
+    scale=min(1.,1280/max(h0,w0))
+    h,w=max(1,round(h0*scale)),max(1,round(w0*scale))
+    a=ref[:1].detach().cpu().float()[...,:3]
+    b=cand[:1].detach().cpu().float()[...,:3]
     top=torch.cat([resize(a,h,w)[0],resize(b,h,w)[0]],dim=1)
-    side=min(384,h0,w0,w); crop=side
+    side=min(384,h0,w0,w)
+    crop=side
     # Pool error over non-overlapping windows to avoid selecting a single outlier pixel.
     error=(a-b).abs().mean(-1)[:,None]
     pool=F.avg_pool2d(error,kernel_size=crop,stride=max(1,crop//2))
-    idx=int(pool.flatten().argmax()); ny,nx=pool.shape[-2:]; y=idx//nx*max(1,crop//2); x=idx%nx*max(1,crop//2)
+    idx=int(pool.flatten().argmax())
+    ny,nx=pool.shape[-2:]
+    y=idx//nx*max(1,crop//2)
+    x=idx%nx*max(1,crop//2)
     canvas=torch.ones((h+crop+8,w*2,3),dtype=torch.float32)
     canvas[:h]=top
     for offset,img in ((0,a),(w,b)):
@@ -379,7 +448,8 @@ def export_temporal_media(items):
             filename=f'{name}.mp4' if kind=='standalone' else f'{name}-reference-left.mp4'
             archive_name=f'{kind}/{filename}'
             try:
-                interrupt(); log(f'Encoding benchmark {archive_name} (HEVC CRF 8, native size)')
+                interrupt()
+                log(f'Encoding benchmark {archive_name} (HEVC CRF 8, native size)')
                 media=encode_video(left,root/kind/filename,right,check_interrupt=interrupt)
                 row['diagnostic_media'][kind]=dict(media,archive_name=archive_name)
             except Exception as e:
@@ -398,7 +468,9 @@ def export_temporal_media(items):
 
 class KandinskyImageSRVideo:
     CATEGORY='image/upscaling/Kandinsky ImageSR Video'
-    RETURN_TYPES=('IMAGE','AUDIO','FLOAT'); RETURN_NAMES=('images','audio','fps'); FUNCTION='upscale'
+    RETURN_TYPES=('IMAGE','AUDIO','FLOAT')
+    RETURN_NAMES=('images','audio','fps')
+    FUNCTION='upscale'
     DESCRIPTION='Local ImageSR video companion. Auto compares original math and joint model residency once per video. Temporal benchmark screens motion-guided residual reuse; reference frames are delivered. Connect VHS video_info (not its lazy AUDIO output) for automatic local-file audio.'
     @classmethod
     def INPUT_TYPES(cls):
@@ -418,39 +490,56 @@ class KandinskyImageSRVideo:
                 image=image[:2]
                 # Metadata describes the original oversized input; avoid ambiguous audio.
                 if video_info is not None:
-                    video_info=dict(video_info); video_info['loaded_frame_count']=len(image)
+                    video_info=dict(video_info)
+                    video_info['loaded_frame_count']=len(image)
         if execution=='Precision benchmark' and (image.shape[-1]!=3 or size_mode!='Native scale' or upscale_by!=2): raise ValueError('Precision screen requires native x2 RGB')
         import nodes
         cls=nodes.NODE_CLASS_MAPPINGS.get('LVKandinskySRUpscale')
         if cls is None: raise RuntimeError('Install original LVNodes Kandinsky ImageSR first')
-        upstream=cls(); factor=int(upscale_by); h,w=map(int,image.shape[1:3]); ih,iw,oh,ow=geometry(h,w,factor,size_mode,output_width,output_height)
+        upstream=cls()
+        factor=int(upscale_by)
+        h,w=map(int,image.shape[1:3])
+        ih,iw,oh,ow=geometry(h,w,factor,size_mode,output_width,output_height)
         if len(image)==0: raise ValueError('Empty batch')
         fps=float(video_info.get('loaded_fps',fps)) if video_info is not None else float(fps)
         if not math.isfinite(fps) or fps<=0: raise ValueError('Invalid FPS')
         sig=(h,w,ih,iw,oh,ow,factor,creativity,overlap,execution,fps)
         state,final,store=batch_state(meta_batch,prompt,str(unique_id),audio,sig)
-        frames_before=state['frames']; first=state['chunks']==0
+        frames_before=state['frames']
+        first=state['chunks']==0
         total=getattr(meta_batch,'total_frames',len(image)) if meta_batch is not None else len(image)
         total=int(total) if isinstance(total,(int,float)) and math.isfinite(total) and total>0 else None
         log(f'v{VERSION} | chunk {state["chunks"]+1}, frames {frames_before+1}-{frames_before+len(image)} / {total or "?"}; final={final}')
         log(f'{w}x{h} -> neural input {iw}x{ih} -> {iw*factor}x{ih*factor} -> {ow}x{oh}; factor={factor}, creativity={creativity}, overlap={overlap}; playback={fps:.3f} fps')
         if (ih,iw)!=(h,w): log('Efficient target pre-resizes source; output detail may differ from native-scale processing')
         if abs(ow/oh-w/h)>0.005: log('Requested target changes aspect ratio (stretch, no hidden crop)')
-        x=resize(image,ih,iw); device=torch.device(model.patcher.load_device); rows=[]; chunks=[]; done=0; decision='Original'; stage_probes=None; temporal_media=[]
+        x=resize(image,ih,iw)
+        device=torch.device(model.patcher.load_device)
+        rows=[]
+        chunks=[]
+        done=0
+        decision='Original'
+        stage_probes=None
+        temporal_media=[]
         if execution in ('Temporal benchmark','Precision benchmark') and (device.type!='cuda' or ih*iw*factor*factor>4_000_000): raise ValueError('Diagnostic screen requires CUDA and native neural output <=4 MP; use 720p x2')
-        t0=time.perf_counter(); backend=state['backend'] or 'Original'
+        t0=time.perf_counter()
+        backend=state['backend'] or 'Original'
         try:
             with quiet_loads():
                 if first and execution=='Precision benchmark':
                     log('Precision screen: capture one real tile during warmup; independent FP8/NVFP4 layer probes; separate uninstrumented BF16 control')
                     probe=PrecisionProbe(interrupt,log)
                     warm,wr=phase_engine(grouped_candidate,upstream,model,vae,x[:1],factor,creativity,overlap,sync,interrupt,log,rectangular=True,transformer_fn=probe)
-                    rows.append(dict(wr,trial='instrumented_warmup',note='Includes capture and precision replay; not baseline throughput')); del warm
+                    rows.append(dict(wr,trial='instrumented_warmup',note='Includes capture and precision replay; not baseline throughput'))
+                    del warm
                     stage_probes=probe.report
                     correction=Correction(1.,'cuDNN')
                     base,br=phase_engine(grouped_candidate,upstream,model,vae,x,factor,creativity,overlap,sync,interrupt,log,rectangular=True,transformer_fn=correction)
                     rows.append(dict(br,trial='precision_bf16_control',correction=correction.telemetry()))
-                    chunks.append(base); done=len(x); backend='Rectangular cuDNN BF16'; decision='Read-only layer probes; BF16 control delivered; no quantized full-model inference'
+                    chunks.append(base)
+                    done=len(x)
+                    backend='Rectangular cuDNN BF16'
+                    decision='Read-only layer probes; BF16 control delivered; no quantized full-model inference'
                 elif first and execution=='Temporal benchmark':
                     log('Temporal screen: warm rectangle/cuDNN, full-frame reference, sharp residual transfer: phase-detail-sharp, bidirectional-sharp and adaptive-sharp (same max interval 4)')
                     def render(data):
@@ -458,8 +547,11 @@ class KandinskyImageSRVideo:
                         out,row=phase_engine(grouped_candidate,upstream,model,vae,data,factor,creativity,overlap,sync,interrupt,log,rectangular=True,transformer_fn=correction)
                         row['correction']=correction.telemetry()
                         return out,row
-                    warm,wr=render(x[:1]); rows.append(dict(wr,backend='Rectangular cuDNN warmup',trial='warmup')); del warm
-                    base,br=render(x); rows.append(dict(br,backend='Rectangular cuDNN all frames',trial='temporal_control'))
+                    warm,wr=render(x[:1])
+                    rows.append(dict(wr,backend='Rectangular cuDNN warmup',trial='warmup'))
+                    del warm
+                    base,br=render(x)
+                    rows.append(dict(br,backend='Rectangular cuDNN all frames',trial='temporal_control'))
                     base=base.detach().cpu().float()
                     temporal_media.append(('reference',base,rows[-1],None))
                     for name in ('phase-detail-sharp','bidirectional-sharp','adaptive-sharp'):
@@ -477,17 +569,24 @@ class KandinskyImageSRVideo:
                             cr['sharpen_active_frames']=sum(e.get('sharpen_active_fraction',0)>0 for e in cr['events'])
                             cr['adaptive_fast_frames']=sum(e.get('reuse_mode')=='adaptive-previous-only' for e in cr['events'])
                             temporal_media.append((name,cand,cr,base))
-                            rows.append(cr); log(f'{label}: {cr["fps"]:.3f} FPS; neural={cr["neural_frames"]}, reused={cr["reused_frames"]}; MAE={cr["difference"].get("mae")}')
+                            rows.append(cr)
+                            log(f'{label}: {cr["fps"]:.3f} FPS; neural={cr["neural_frames"]}, reused={cr["reused_frames"]}; MAE={cr["difference"].get("mae")}')
                             del cand
                         except Exception as e:
                             if cancellation(e): raise
-                            rows.append({'backend':label,'trial':label,'error':type(e).__name__+': '+str(e)[:500]}); clear_cache(); log(f'{label} rejected: {e}')
-                    chunks.append(base); done=len(x); backend='Rectangular cuDNN all frames'; decision='User-rated 5/5 reference; temporal outputs diagnostic only; production unchanged'
+                            rows.append({'backend':label,'trial':label,'error':type(e).__name__+': '+str(e)[:500]})
+                            clear_cache()
+                            log(f'{label} rejected: {e}')
+                    chunks.append(base)
+                    done=len(x)
+                    backend='Rectangular cuDNN all frames'
+                    decision='User-rated 5/5 reference; temporal outputs diagnostic only; production unchanged'
                 elif first and execution=='Benchmark' and device.type=='cuda':
                     log('Pareto screen: warm square control, matched full-resolution attention / rectangular / reduced-correction candidates, direct 3x target, trailing square control')
                     # Same 2 frames for native-resolution candidates. One-frame warmup and 3x tests.
                     def evaluate(label, data, f, rect=False, scale=1., att='default', conditioning=None, source=None, expected=None, pre_s=0.):
-                        interrupt(); log(f'Benchmark: {label}, {len(data)} frame(s)')
+                        interrupt()
+                        log(f'Benchmark: {label}, {len(data)} frame(s)')
                         correction=Correction(scale,att)
                         try:
                             before=memory_snapshot(device)
@@ -505,52 +604,86 @@ class KandinskyImageSRVideo:
                         except Exception as e:
                             if cancellation(e): raise
                             rows.append({'trial':label,'backend':label,'error':type(e).__name__+': '+str(e)[:500],'engine':getattr(e,'engine_telemetry',None)})
-                            log(f'{label}: rejected ({type(e).__name__}: {str(e)[:200]})'); clear_cache(); return None
-                    warm=evaluate('Square warmup',x[:1],factor); del warm
+                            log(f'{label}: rejected ({type(e).__name__}: {str(e)[:200]})')
+                            clear_cache()
+                            return None
+                    warm=evaluate('Square warmup',x[:1],factor)
+                    del warm
                     base=evaluate('Square control',x,factor)
                     if base is None:
                         base,br=grouped_candidate(upstream,model,vae,x,factor,creativity,overlap,sync,interrupt,log,group_size=2)
-                        rows.append(dict(br,trial='grouped_fallback')); backend='Grouped CPU'; decision='Direct engine failed; grouped fallback; candidates skipped'
+                        rows.append(dict(br,trial='grouped_fallback'))
+                        backend='Grouped CPU'
+                        decision='Direct engine failed; grouped fallback; candidates skipped'
                     else:
-                        backend='Phase-managed VAE engine'; decision='Previously pixel-exact square engine delivery; all alternative candidates diagnostic only'
+                        backend='Phase-managed VAE engine'
+                        decision='Previously pixel-exact square engine delivery; all alternative candidates diagnostic only'
                         # Full square isolates SDPA. Rectangular cuDNN isolates geometry relative to it.
-                        cand=evaluate('Square cuDNN',x,factor,att='cuDNN',expected=base); attention='cuDNN' if cand is not None else 'default'; del cand
-                        cand=evaluate('Rectangular '+attention,x,factor,rect=True,att=attention,expected=base); rect_ok=cand is not None; del cand
+                        cand=evaluate('Square cuDNN',x,factor,att='cuDNN',expected=base)
+                        attention='cuDNN' if cand is not None else 'default'
+                        del cand
+                        cand=evaluate('Rectangular '+attention,x,factor,rect=True,att=attention,expected=base)
+                        rect_ok=cand is not None
+                        del cand
                         for scale in (.75,.5):
-                            cand=evaluate(f'Reduced correction {int(scale*100)}%',x,factor,rect=rect_ok,scale=scale,att=attention,expected=base); del cand
+                            cand=evaluate(f'Reduced correction {int(scale*100)}%',x,factor,rect=rect_ok,scale=scale,att=attention,expected=base)
+                            del cand
                         # Compare equal target dimensions and same native x4 conditioning, not an invented timestep.
                         # Independent of the native-factor screen; one source frame only.
                         try:
                             H,W=target_geometry(h,w)
                             if H%4 or W%4: raise ValueError('3x screen requires target sides divisible by 4 for matched x4 control')
-                            tick=time.perf_counter(); pre=resize(image[:1],H//4,W//4); prep=time.perf_counter()-tick
+                            tick=time.perf_counter()
+                            pre=resize(image[:1],H//4,W//4)
+                            prep=time.perf_counter()-tick
                             target_ref=evaluate('3x target via x4 pre-resize',pre,4,att=attention,pre_s=prep)
                             del pre
-                            tick=time.perf_counter(); direct=resize(image[:1],H,W); prep=time.perf_counter()-tick
+                            tick=time.perf_counter()
+                            direct=resize(image[:1],H,W)
+                            prep=time.perf_counter()-tick
                             cand=evaluate('Direct 3x target x4 conditioning',direct,1,att=attention,conditioning=4,source=image[:1],expected=target_ref,pre_s=prep)
                             if target_ref is None and cand is not None: rows[-1]['quality_note']='No matched 4K control; speed/shape only'
                             del direct,cand,target_ref
                         except Exception as e:
                             if cancellation(e): raise
-                            rows.append({'trial':'3x target screen','backend':'3x target screen','error':type(e).__name__+': '+str(e)[:500]}); clear_cache()
-                        cand=evaluate('Square trailing control',x,factor,expected=base); del cand
-                    chunks.append(base); done=len(x)
+                            rows.append({'trial':'3x target screen','backend':'3x target screen','error':type(e).__name__+': '+str(e)[:500]})
+                            clear_cache()
+                        cand=evaluate('Square trailing control',x,factor,expected=base)
+                        del cand
+                    chunks.append(base)
+                    done=len(x)
                 elif first and execution=='Auto' and len(x)>=3 and device.type=='cuda':
                     # Warm-up is output frame 1, not thrown away. The next two frames are identical A/B inputs.
-                    warm,wr=run(upstream,model,vae,x[:1],factor,creativity,overlap,'Original','Warmup'); chunks.append(warm); rows.append(dict(wr,trial='warmup')); done=1
+                    warm,wr=run(upstream,model,vae,x[:1],factor,creativity,overlap,'Original','Warmup')
+                    chunks.append(warm)
+                    rows.append(dict(wr,trial='warmup'))
+                    done=1
                     sample=x[1:3]
-                    log('A/B: original (wall only), 2 frames'); base,br=run(upstream,model,vae,sample,factor,creativity,overlap,'Original',None); rows.append(dict(br,trial='baseline')); chosen=base
+                    log('A/B: original (wall only), 2 frames')
+                    base,br=run(upstream,model,vae,sample,factor,creativity,overlap,'Original',None)
+                    rows.append(dict(br,trial='baseline'))
+                    chosen=base
                     log('A/B: joint residency (wall only), same 2 frames')
                     try:
-                        cand,cr=run(upstream,model,vae,sample,factor,creativity,overlap,'Joint residency',None); d=diff(base,cand); rows.append(dict(cr,trial='candidate',difference=d));
-                        if d.get('exact') and cr['wall_s']<.95*br['wall_s']: backend='Joint residency'; chosen=cand; decision='Exact and >5% faster'
+                        cand,cr=run(upstream,model,vae,sample,factor,creativity,overlap,'Joint residency',None)
+                        d=diff(base,cand)
+                        rows.append(dict(cr,trial='candidate',difference=d))
+                        if d.get('exact') and cr['wall_s']<.95*br['wall_s']:
+                            backend='Joint residency'
+                            chosen=cand
+                            decision='Exact and >5% faster'
                         else: decision='Original retained: no exact >5% win'
                         log(f'A/B original={br["fps"]:.3f} FPS, residency={cr["fps"]:.3f} FPS, exact={d.get("exact")}; selected={backend}')
                         del cand
                     except Exception as e:
                         if cancellation(e): raise
-                        rows.append({'trial':'candidate','error':type(e).__name__+': '+str(e)[:500]}); clear_cache(); decision='Residency unavailable; original fallback'; log(decision)
-                    chunks.append(chosen); done=3; del base,chosen
+                        rows.append({'trial':'candidate','error':type(e).__name__+': '+str(e)[:500]})
+                        clear_cache()
+                        decision='Residency unavailable; original fallback'
+                        log(decision)
+                    chunks.append(chosen)
+                    done=3
+                    del base,chosen
                 elif first: decision='Original requested or insufficient frames/CUDA for A/B'
                 state['backend']=backend
                 if done<len(x):
@@ -558,11 +691,18 @@ class KandinskyImageSRVideo:
                     try: tail,tr=run(upstream,model,vae,x[done:],factor,creativity,overlap,backend,'ImageSR')
                     except Exception as e:
                         if cancellation(e) or backend=='Original': raise
-                        log('Joint residency failed; retrying original on same remaining frames'); clear_cache(); backend='Original'; state['backend']=backend
+                        log('Joint residency failed; retrying original on same remaining frames')
+                        clear_cache()
+                        backend='Original'
+                        state['backend']=backend
                         tail,tr=run(upstream,model,vae,x[done:],factor,creativity,overlap,backend,'ImageSR fallback')
-                    chunks.append(tail); rows.append(dict(tr,trial='delivery'))
-                out=chunks[0] if len(chunks)==1 else torch.cat(chunks,0); del chunks
-                out=resize(out,oh,ow); sync(device); elapsed=time.perf_counter()-t0
+                    chunks.append(tail)
+                    rows.append(dict(tr,trial='delivery'))
+                out=chunks[0] if len(chunks)==1 else torch.cat(chunks,0)
+                del chunks
+                out=resize(out,oh,ow)
+                sync(device)
+                elapsed=time.perf_counter()-t0
                 if len(out)!=len(image): raise RuntimeError('Frame count changed')
                 # No probe tensors enter delivery or alter audio/video ordering.
                 probe_s=0.0
@@ -572,13 +712,15 @@ class KandinskyImageSRVideo:
                 export_temporal_media(temporal_media)
                 temporal_media.clear()
                 media_wall=time.perf_counter()-media_start
-            state['frames']+=len(out); state['chunks']+=1
+            state['frames']+=len(out)
+            state['chunks']+=1
             result_audio=resolve_audio(state['audio'],final,state['frames'],fps)
             if final and state['audio'] is None and video_info is not None and execution not in ('Temporal benchmark','Precision benchmark'):
                 result_audio=automatic_audio(video_info,prompt,str(unique_id),len(image),fps,meta_batch,state['frames'])
             report={'version':VERSION,'input_shape':list(image.shape),'neural_input':[ih,iw],'output_shape':list(out.shape),'factor':factor,'creativity':creativity,'overlap':overlap,'fps_playback':fps,'device':str(device),'backend':backend,'decision':decision,'chunk':state['chunks'],'frames_total_so_far':state['frames'],'final':final,'audio_present':result_audio is not None,'trials':rows,'stage_probes':stage_probes,'stage_probe_wall_s':(stage_probes.get('probe_wall_s',0.) if execution=='Precision benchmark' and stage_probes else probe_s),'diagnostic_media_wall_s':media_wall,'delivery_wall_including_ab_s':elapsed,'delivery_fps_including_ab':len(out)/elapsed,'torch_version':torch.__version__}
             if device.type=='cuda':
-                report['gpu_name']=torch.cuda.get_device_name(device); report['gpu_total_bytes']=torch.cuda.get_device_properties(device).total_memory
+                report['gpu_name']=torch.cuda.get_device_name(device)
+                report['gpu_total_bytes']=torch.cuda.get_device_properties(device).total_memory
             log(f'Output: {len(out)} frames, {fps:.3f} fps, audio={"present" if result_audio is not None else "None"}; delivery wall {elapsed:.2f}s ({len(out)/elapsed:.3f} FPS, includes A/B if first chunk; excludes stage probes)')
             if first or execution=='Benchmark':
                 try: save_report(upstream,report)

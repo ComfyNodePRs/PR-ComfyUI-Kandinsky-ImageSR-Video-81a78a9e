@@ -44,9 +44,12 @@ class PhaseVAE:
         # Reject if either the actual batch estimate or a linear singleton bound exceeds headroom.
         estimate=max(int(estimate_fn(shape,v.vae_dtype)),int(estimate_fn((1,*shape[1:]),v.vae_dtype))*shape[0])
         if estimate <= 0: raise RuntimeError('Unrecognized VAE memory estimate')
-        self.sync(self.device); t=time.perf_counter()
+        self.sync(self.device)
+        t=time.perf_counter()
         self.mm.load_models_gpu([v.patcher],memory_required=estimate,force_full_load=True)
-        self.sync(self.device); dt=time.perf_counter()-t; self.load_wall+=dt
+        self.sync(self.device)
+        dt=time.perf_counter()-t
+        self.load_wall+=dt
         free=None
         if self.device.type=='cuda':
             # Include only allocator-reserved but unallocated memory, with safety margin.
@@ -55,7 +58,8 @@ class PhaseVAE:
         self.events.append(event)
         if free is not None and free < estimate+512*1024**2:
             raise RuntimeError(f'Direct VAE {phase}: conservative memory gate rejected phase (free={free}, estimate={estimate})')
-        self.phase=phase;self.phase_batch=shape[0]
+        self.phase=phase
+        self.phase_batch=shape[0]
     def context(self):
         ctx=getattr(self.mm,'cuda_device_context',None)
         return ctx(self.device) if ctx else contextlib.nullcontext()
@@ -90,9 +94,12 @@ class PhaseVAE:
         self.begin('encode',x.shape)
         with self.context():
             x=v.process_input(x).to(dtype=v.vae_dtype).to(self.device)
-            self.sync(self.device); t=time.perf_counter()
+            self.sync(self.device)
+            t=time.perf_counter()
             z=self.core_call('encode',x)
-            self.sync(self.device); self.core_wall['encode']+=time.perf_counter()-t; self.calls['encode']+=1
+            self.sync(self.device)
+            self.core_wall['encode']+=time.perf_counter()-t
+            self.calls['encode']+=1
             return z.to(v.output_device).to(dtype=self.out_dtype)
     def decode(self, z):
         v=self.vae
@@ -100,9 +107,12 @@ class PhaseVAE:
         self.begin('decode',z.shape)
         with self.context():
             z=z.to(device=self.device,dtype=v.vae_dtype)
-            self.sync(self.device); t=time.perf_counter()
+            self.sync(self.device)
+            t=time.perf_counter()
             p=self.core_call('decode',z)
-            self.sync(self.device); self.core_wall['decode']+=time.perf_counter()-t; self.calls['decode']+=1
+            self.sync(self.device)
+            self.core_wall['decode']+=time.perf_counter()-t
+            self.calls['decode']+=1
             p=p.to(device=v.output_device,dtype=self.out_dtype,copy=True)
             v.process_output(p)
             return p.movedim(1,-1)

@@ -19,6 +19,7 @@ def final_policies(cal,manifest=None):
                 if r is None or any(r[k]!=e[k] for k in ('rank','shape','family','macs')):
                     raise ValueError(f'Cannot reproduce {name}: {phase}.{e["name"]} missing or changed layout')
                 rows.append(r)
-            check_disjoint([r['name'] for r in rows]);result[name][phase]=rows
+            check_disjoint([r['name'] for r in rows])
+            result[name][phase]=rows
     result['pca-deep-encode25-decode50']={'encode':list(result['pca-deep-25-both']['encode']),'decode':list(result['pca-decode-50']['decode'])}
     return result

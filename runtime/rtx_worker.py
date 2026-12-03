@@ -12,12 +12,15 @@ def make_engine(trt, logger, model=None, workspace=1024**3, tuning=None):
     network=builder.create_network(0 if flag is None else 1<<int(flag))
     if model is None:
         x=network.add_input('input',trt.DataType.FLOAT,(1,4))
-        y=network.add_identity(x).get_output(0);y.name='output';network.mark_output(y)
+        y=network.add_identity(x).get_output(0)
+        y.name='output'
+        network.mark_output(y)
     else:
         parser=trt.OnnxParser(network,logger)
         if not parser.parse_from_file(str(model)):
             raise RuntimeError('ONNX parse failed: '+'; '.join(str(parser.get_error(i)) for i in range(min(parser.num_errors,8))))
-    config=builder.create_builder_config();config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE,workspace if model else 64*1024**2)
+    config=builder.create_builder_config()
+    config.set_memory_pool_limit(trt.MemoryPoolType.WORKSPACE,workspace if model else 64*1024**2)
     if hasattr(trt,'ProfilingVerbosity'):config.profiling_verbosity=trt.ProfilingVerbosity.DETAILED
     if tuning is not None:
         if tuning!='level5':raise ValueError('Unknown VAE tuning plan')
@@ -87,7 +90,8 @@ def main():
             result=full_graph_probe.probe(device,*args)
             print('KANDINSKY_RTX_RESULT '+json.dumps(result),flush=True)
             return
-        trt=load_runtime(site);logger=trt.Logger(trt.Logger.WARNING)
+        trt=load_runtime(site)
+        logger=trt.Logger(trt.Logger.WARNING)
         if action=='winograd059':
             import winograd059
             result=winograd059.probe(device,trt,logger,*args)
@@ -104,11 +108,14 @@ def main():
             import native_block
             result=native_block.run(device,trt,logger,*args)
         elif action=='probe':
-            blob=make_engine(trt,logger);runtime=trt.Runtime(logger);engine=runtime.deserialize_cuda_engine(blob)
+            blob=make_engine(trt,logger)
+            runtime=trt.Runtime(logger)
+            engine=runtime.deserialize_cuda_engine(blob)
             if engine is None:raise RuntimeError('Probe deserialization failed')
             ctx=engine.create_execution_context()
             if ctx is None:raise RuntimeError('Probe context failed')
-            x=torch.arange(4,device=device,dtype=torch.float32).reshape(1,4);y=torch.empty_like(x)
+            x=torch.arange(4,device=device,dtype=torch.float32).reshape(1,4)
+            y=torch.empty_like(x)
             for name,t in [('input',x),('output',y)]:
                 if engine.get_tensor_location(name)!=trt.TensorLocation.DEVICE:raise RuntimeError('Probe requires GPU bindings')
                 if not ctx.set_tensor_address(name,t.data_ptr()):raise RuntimeError('Probe binding failed')
@@ -129,7 +136,8 @@ def main():
             workspace=int(workspace)
             if workspace not in (1024**3, 2*1024**3, 4*1024**3):raise ValueError('Unsupported workspace')
             print('RTX build workspace bytes '+str(workspace)+'; GPU free/total '+str(torch.cuda.mem_get_info(device)),flush=True)
-            blob=make_engine(trt,logger,model,workspace,tuning[0] if tuning else None);Path(out).write_bytes(blob)
+            blob=make_engine(trt,logger,model,workspace,tuning[0] if tuning else None)
+            Path(out).write_bytes(blob)
             result=dict(status='ok',version=str(trt.__version__),serialized_bytes=len(blob),workspace=workspace)
         elif action=='vae-conv-layout':
             from frontier055 import layout_probe_worker
@@ -140,25 +148,41 @@ def main():
             import statistics
             engine_path,data_path=args
             payload=torch.load(data_path,map_location='cpu',weights_only=True)
-            samples=payload['samples'];refs=payload['references'];phase=payload['phase']
+            samples=payload['samples']
+            refs=payload['references']
+            phase=payload['phase']
             if len(samples)<2 or len(samples)!=len(refs):raise ValueError('Need two real VAE samples')
-            runtime=trt.Runtime(logger);checks=[]
+            runtime=trt.Runtime(logger)
+            checks=[]
             def run_engine(engine_path,validate=False):
                 e=Engine(trt,runtime,engine_path,device,samples[0].shape,refs[0].shape,samples[0].dtype)
-                times=[];previous=None
+                times=[]
+                previous=None
                 try:
                     for x,r in zip(samples,refs):
-                        x=x.to(device);ref=r.to(device);out=e(x);torch.cuda.synchronize(device)
+                        x=x.to(device)
+                        ref=r.to(device)
+                        out=e(x)
+                        torch.cuda.synchronize(device)
                         if out.shape!=ref.shape or out.dtype!=ref.dtype or not bool(torch.isfinite(out).all()):raise RuntimeError('Invalid native VAE output')
                         if validate:
                             previous=reject_stale_reference(previous,r,out.detach().cpu())
-                            d=out.float()-ref.float();rmse=float(d.square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8));mae=float(d.abs().mean())
+                            d=out.float()-ref.float()
+                            rmse=float(d.square().mean().sqrt()/ref.float().square().mean().sqrt().clamp_min(1e-8))
+                            mae=float(d.abs().mean())
                             checks.append(dict(relative_rmse=rmse,mae=mae,reference_rms=float(ref.float().square().mean().sqrt()),output_min=float(out.min()),output_max=float(out.max())))
                             if payload['fp8'] and rmse>20 and mae>10:raise RuntimeError('Catastrophic FP8 corruption: '+str(checks[-1]))
                             del d
                         del ref,out
                         for _ in range(3):
-                            a=torch.cuda.Event(enable_timing=True);b=torch.cuda.Event(enable_timing=True);a.record();out=e(x);b.record();b.synchronize();times.append(a.elapsed_time(b));del out
+                            a=torch.cuda.Event(enable_timing=True)
+                            b=torch.cuda.Event(enable_timing=True)
+                            a.record()
+                            out=e(x)
+                            b.record()
+                            b.synchronize()
+                            times.append(a.elapsed_time(b))
+                            del out
                         del x
                 finally:e.close()
                 return statistics.median(times),times
@@ -168,11 +192,14 @@ def main():
             # error must not discard a valid candidate; compare full video next.
             if payload.get('control_engine'):
                 try:
-                    torch.cuda.empty_cache();base,vals=run_engine(payload['control_engine']);result.update(control_median_ms=base,control_samples_ms=vals,phase_speedup=base/max(candidate,1e-9))
+                    torch.cuda.empty_cache()
+                    base,vals=run_engine(payload['control_engine'])
+                    result.update(control_median_ms=base,control_samples_ms=vals,phase_speedup=base/max(candidate,1e-9))
                 except Exception as exc:result['comparison_error']=str(exc)[:500]
         elif action=='profile':
             engine_path,sample_path=args
-            runtime=trt.Runtime(logger);engine=runtime.deserialize_cuda_engine(Path(engine_path).read_bytes())
+            runtime=trt.Runtime(logger)
+            engine=runtime.deserialize_cuda_engine(Path(engine_path).read_bytes())
             if engine is None:raise RuntimeError('Profile engine load failed')
             ctx=engine.create_execution_context()
             if ctx is None:raise RuntimeError('Profile context failed')
@@ -181,14 +208,19 @@ def main():
             out=torch.empty(tuple(ctx.get_tensor_shape('output')),device=device,dtype=dtypes[engine.get_tensor_dtype('output')])
             for name,t in [('input',sample),('output',out)]:
                 if not ctx.set_tensor_address(name,t.data_ptr()):raise RuntimeError('Profile binding failed')
-            stream=torch.cuda.Stream(device=device);stream.wait_stream(torch.cuda.current_stream(device))
+            stream=torch.cuda.Stream(device=device)
+            stream.wait_stream(torch.cuda.current_stream(device))
             for _ in range(2):
                 if not ctx.execute_async_v3(stream.cuda_stream):raise RuntimeError('Profile warmup failed')
                 stream.synchronize()
             class Profiler(trt.IProfiler):
-                def __init__(self):super().__init__();self.rows=[]
+                def __init__(self):
+                    super().__init__()
+                    self.rows=[]
                 def report_layer_time(self,name,ms):self.rows.append((str(name),float(ms)))
-            profiler=Profiler();ctx.profiler=profiler;ctx.enqueue_emits_profile=True
+            profiler=Profiler()
+            ctx.profiler=profiler
+            ctx.enqueue_emits_profile=True
             if not ctx.execute_async_v3(stream.cuda_stream):raise RuntimeError('Profile enqueue failed')
             stream.synchronize()
             rows=profiler.rows

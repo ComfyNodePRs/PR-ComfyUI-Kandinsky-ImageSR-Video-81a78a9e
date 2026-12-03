@@ -24,21 +24,33 @@ class FusedQKV:
     Outputs are contiguous so upstream view semantics remain unchanged.
     """
     def __init__(self,packed,bias,widths,backend):
-        self.packed=packed;self.bias=bias;self.widths=tuple(widths);self.backend=backend
-        self.pending=None;self.physical=0;self.packs=0
+        self.packed=packed
+        self.bias=bias
+        self.widths=tuple(widths)
+        self.backend=backend
+        self.pending=None
+        self.physical=0
+        self.packs=0
     def clear(self):self.pending=None
     def project(self,role,x):
         if role=='to_query':
             if self.pending is not None:raise RuntimeError('Unconsumed fused QKV outputs')
-            m=x.numel()//x.shape[-1];a=self.backend.pack('NVFP4',precision.pad_rows(x.reshape(-1,x.shape[-1]).contiguous()));self.packs+=1
-            y=self.backend.multiply('NVFP4',a,self.packed,self.bias);self.physical+=1
+            m=x.numel()//x.shape[-1]
+            a=self.backend.pack('NVFP4',precision.pad_rows(x.reshape(-1,x.shape[-1]).contiguous()))
+            self.packs+=1
+            y=self.backend.multiply('NVFP4',a,self.packed,self.bias)
+            self.physical+=1
             if y.dtype!=torch.bfloat16 or tuple(y.shape)!=(m+(-m)%16,sum(self.widths)):raise RuntimeError('Invalid fused NVFP4 output')
             q,k,v=(a.contiguous().reshape(*x.shape[:-1],n) for a,n in zip(y[:m].split(self.widths,dim=-1),self.widths))
-            self.pending=(x,k,v,'to_key');return q
+            self.pending=(x,k,v,'to_key')
+            return q
         if self.pending is None or self.pending[0] is not x or self.pending[3]!=role:raise RuntimeError('Fused QKV input/order differs from verified source')
         _,k,v,_=self.pending
-        if role=='to_key':self.pending=(x,k,v,'to_value');return k
-        self.pending=None;return v
+        if role=='to_key':
+            self.pending=(x,k,v,'to_value')
+            return k
+        self.pending=None
+        return v
 
 
 def budget(tile_count,tile_hw,stage_ms):
@@ -57,25 +69,40 @@ def profile_native_ops(replica,z,ti):
     Events introduce launch overhead; do not treat sums as uninstrumented latency.
     """
     from collections import defaultdict
-    backend=replica.backend;nv=backend.nv;events=[];saved=[]
+    backend=replica.backend
+    nv=backend.nv
+    events=[]
+    saved=[]
     def wrap(obj,name,label,shape):
         original=getattr(obj,name)
         def fn(*args,**kw):
-            a=torch.cuda.Event(enable_timing=True);b=torch.cuda.Event(enable_timing=True)
-            a.record();out=original(*args,**kw);b.record();events.append((label,shape(args),a,b));return out
-        saved.append((obj,name,original));setattr(obj,name,fn)
+            a=torch.cuda.Event(enable_timing=True)
+            b=torch.cuda.Event(enable_timing=True)
+            a.record()
+            out=original(*args,**kw)
+            b.record()
+            events.append((label,shape(args),a,b))
+            return out
+        saved.append((obj,name,original))
+        setattr(obj,name,fn)
     def dims(t):return 'x'.join(map(str,t.shape))
     try:
         wrap(backend,'pack','pack_including_scale',lambda a:dims(a[1]))
         wrap(backend,'multiply','gemm_including_boundary',lambda a:dims(a[1][0])+' -> '+dims(a[2][0]))
         wrap(nv,'quant','native_quantizer',lambda a:dims(a[0]))
         wrap(nv,'mm','native_gemm',lambda a:dims(a[0])+' -> '+dims(a[1]))
-        start=torch.cuda.Event(enable_timing=True);end=torch.cuda.Event(enable_timing=True);start.record()
-        out=replica(replica.core,z,ti);end.record();end.synchronize()
+        start=torch.cuda.Event(enable_timing=True)
+        end=torch.cuda.Event(enable_timing=True)
+        start.record()
+        out=replica(replica.core,z,ti)
+        end.record()
+        end.synchronize()
         if not torch.isfinite(out).all():raise RuntimeError('Nonfinite profiling output')
         totals=defaultdict(lambda:dict(calls=0,ms=0.))
         for label,shape,a,b in events:
-            row=totals[(label,shape)];row['calls']+=1;row['ms']+=a.elapsed_time(b)
+            row=totals[(label,shape)]
+            row['calls']+=1
+            row['ms']+=a.elapsed_time(b)
         return {'instrumented_tile_ms':start.elapsed_time(end),'rows':[dict(op=k[0],shape=k[1],**v) for k,v in sorted(totals.items())],
                 'note':'Nested event spans overlap by construction. Pack includes scale and native quantizer; multiply includes native GEMM. Separate from throughput; not kernel occupancy or pure CUDA kernel time.'}
     finally:
