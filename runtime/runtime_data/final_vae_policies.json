@@ -1,0 +1,877 @@
+{
+  "stacked-control": {
+    "encode": [
+      {
+        "name": "down.1.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.2.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.2.block.1.conv1",
+        "family": "pca",
+        "keep": 0.75,
+        "rank": 384,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.2.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.1.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 57982058496,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.2.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 57982058496,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.3.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      }
+    ],
+    "decode": []
+  },
+  "pca-decode-50": {
+    "encode": [
+      {
+        "name": "down.1.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.2.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.2.block.1.conv1",
+        "family": "pca",
+        "keep": 0.75,
+        "rank": 384,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.2.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.1.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 57982058496,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.2.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 57982058496,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.3.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      }
+    ],
+    "decode": [
+      {
+        "name": "up.0.block.2.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 64,
+        "macs": 115964116992,
+        "shape": [
+          768,
+          1024
+        ]
+      },
+      {
+        "name": "up.0.block.2.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 64,
+        "macs": 115964116992,
+        "shape": [
+          768,
+          1024
+        ]
+      },
+      {
+        "name": "up.0.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 64,
+        "macs": 115964116992,
+        "shape": [
+          768,
+          1024
+        ]
+      },
+      {
+        "name": "up.0.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 64,
+        "macs": 115964116992,
+        "shape": [
+          768,
+          1024
+        ]
+      },
+      {
+        "name": "up.0.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 64,
+        "macs": 115964116992,
+        "shape": [
+          768,
+          1024
+        ]
+      },
+      {
+        "name": "up.0.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 64,
+        "macs": 231928233984,
+        "shape": [
+          768,
+          1024
+        ]
+      },
+      {
+        "name": "mid.block_1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.1.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 231928233984,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "up.1.block.2.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "up.1.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "up.2.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "mid.block_1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.2.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.2.block.2.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.1.block.2.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "mid.block_2.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.2.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.2.block.2.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.1.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "up.1.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "up.3.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.2.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.3.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.2.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "mid.block_2.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.2.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 256,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      }
+    ]
+  },
+  "pca-deep-25-both": {
+    "encode": [
+      {
+        "name": "down.1.block.0.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.1.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.1.conv2",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.1.block.0.conv1",
+        "family": "pca",
+        "keep": 0.5,
+        "rank": 128,
+        "macs": 57982058496,
+        "shape": [
+          384,
+          512
+        ]
+      },
+      {
+        "name": "down.2.block.1.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.2.block.0.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.2.block.1.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "down.3.block.0.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "down.2.block.0.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 57982058496,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "mid.block_2.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "down.3.block.1.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "mid.block_1.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "mid.block_2.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "mid.block_1.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "down.3.block.1.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "down.3.block.0.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      }
+    ],
+    "decode": [
+      {
+        "name": "mid.block_1.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.2.block.0.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.2.block.1.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.2.block.2.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "mid.block_2.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.2.block.0.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.2.block.2.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "up.3.block.0.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.2.block.1.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 115964116992,
+        "shape": [
+          192,
+          256
+        ]
+      },
+      {
+        "name": "mid.block_1.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.1.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.2.conv1",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "mid.block_2.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.0.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.2.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      },
+      {
+        "name": "up.3.block.1.conv2",
+        "family": "pca",
+        "keep": 0.25,
+        "rank": 128,
+        "macs": 28991029248,
+        "shape": [
+          96,
+          128
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,13 @@
+[project]
+name = "kandinsky-imagesr-video"
+version = "0.1.0"
+description = "Hardware-adaptive full-neural Kandinsky ImageSR video upscaling and detailing for ComfyUI"
+license = { file = "LICENSE" }
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/jerg-git/ComfyUI-Kandinsky-ImageSR-Video"
+
+[tool.comfy]
+PublisherId = "jerg-git"
+DisplayName = "Kandinsky ImageSR Video"
